@@ -53,8 +53,11 @@ export default function WorkspaceView({
   setScrubPii,
   loading,
   analysis,
+  userSession,
+  dbInfo,
   onAnalyze,
   onUpdateAnalysis,
+  onSaveDraft,
   onOpenLab,
   onOpenXai,
 }) {
@@ -102,12 +105,55 @@ export default function WorkspaceView({
     })
   }
 
+  function recomputeScores(updatedPoints, prevBreakdown) {
+    if (!prevBreakdown || prevBreakdown.length === 0) return {}
+    let total = 0
+    const nextBreakdown = prevBreakdown.map(ax => {
+      const c = updatedPoints.filter(p => p.axis === ax.axis && p.status === 'confirmed').length
+      const u = updatedPoints.filter(p => p.axis === ax.axis && p.status === 'unclear').length
+      const m = updatedPoints.filter(p => p.axis === ax.axis && p.status === 'missing').length
+      let score = 0
+      let status = 'missing'
+      if (c > 0 && u === 0 && m === 0) {
+        score = ax.max_score
+        status = 'confirmed'
+      } else if (c > 0) {
+        score = Number((ax.max_score * 0.55).toFixed(1))
+        status = 'unclear'
+      } else if (u > 0) {
+        score = Number((ax.max_score * 0.2).toFixed(1))
+        status = 'unclear'
+      }
+      total += score
+      return {
+        ...ax,
+        score,
+        status,
+        confirmed_count: c,
+        unclear_count: u,
+        missing_count: m,
+      }
+    })
+    const clarity_score = Math.max(0, Math.min(100, Math.round(total)))
+    const readiness_label =
+      clarity_score >= 75
+        ? 'Strong Scope — Ready to Lock Brief'
+        : clarity_score >= 40
+          ? 'Partial Clarity — Clarify Highlighted Gaps'
+          : 'Critical Gaps — Clarify Before Quoting'
+    return { axis_breakdown: nextBreakdown, clarity_score, readiness_label }
+  }
+
   function handlePointStatusChange(id, newStatus) {
     if (!analysis) return
     const updatedPoints = analysis.triaged_points.map(pt =>
       pt.id === id ? { ...pt, status: newStatus } : pt,
     )
-    onUpdateAnalysis({ ...analysis, triaged_points: updatedPoints })
+    onUpdateAnalysis({
+      ...analysis,
+      triaged_points: updatedPoints,
+      ...recomputeScores(updatedPoints, analysis.axis_breakdown),
+    })
   }
 
   function handleToggleChecklist(id) {
@@ -277,6 +323,24 @@ export default function WorkspaceView({
 
   const formattedBundle = analysis ? formatQuestionsClient(analysis.client_questions) : null
 
+  const telemetry = useMemo(() => {
+    if (!analysis) return null
+    const words = analysis.processed_request.trim().split(/\s+/).filter(Boolean).length
+    const vagueRatio = words > 0 ? Math.round((counts.unclear / Math.max(1, words)) * 100) : 0
+    const p0Count = analysis.client_questions.filter(q => q.priority === 'P0').length
+    const mongoLive = dbInfo?.mode === 'mongodb_atlas' && dbInfo?.connected
+    return {
+      words,
+      vagueRatio,
+      p0Count,
+      storageLabel: userSession
+        ? mongoLive
+          ? 'MongoDB Atlas Synced'
+          : 'Account DB Saved'
+        : 'Browser Local Draft',
+    }
+  }, [analysis, counts.unclear, dbInfo, userSession])
+
   return (
     <motion.div
       className="studio-shell"
@@ -337,6 +401,56 @@ export default function WorkspaceView({
       </section>
 
       {copiedBanner && <div className="toast-pill">✓ {copiedBanner}</div>}
+
+      {analysis && telemetry && (
+        <div className="telemetry-strip glass-card">
+          <div className="telemetry-stats-row">
+            <div>
+              <small>WORDS SCANNED</small>
+              <strong>{telemetry.words}</strong>
+            </div>
+            <div>
+              <small>AMBIGUITY DENSITY</small>
+              <strong style={{ color: telemetry.vagueRatio > 15 ? 'var(--amber)' : 'var(--positive)' }}>
+                {telemetry.vagueRatio}%
+              </strong>
+            </div>
+            <div>
+              <small>P0 BLOCKERS</small>
+              <strong style={{ color: telemetry.p0Count > 0 ? 'var(--crimson)' : 'var(--positive)' }}>
+                {telemetry.p0Count}
+              </strong>
+            </div>
+            <div>
+              <small>VERIFIER SPEED</small>
+              <strong>{analysis.latency_ms} ms</strong>
+            </div>
+            <div>
+              <small>PERSISTENCE</small>
+              <strong style={{ fontSize: 12 }}>{telemetry.storageLabel}</strong>
+            </div>
+          </div>
+
+          <div className="verdict-banner">
+            <span className={`verdict-dot ${analysis.clarity_score >= 75 ? 'ok' : 'warn'}`} />
+            <span>
+              {analysis.clarity_score >= 75
+                ? 'Ready to quote: core scope, dates, and ownership are verified.'
+                : `Do not quote a fixed price yet — ${telemetry.p0Count} urgent P0 question(s) and ${counts.missing} missing decision(s) need client confirmation.`}
+            </span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                onSaveDraft(analysis)
+                flashCopied(userSession ? 'Saved Edits to Database' : 'Saved Draft Locally')
+              }}
+            >
+              {userSession ? 'Save to Cloud' : 'Save Draft'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {analysis && (
         <div className="triage-grid">

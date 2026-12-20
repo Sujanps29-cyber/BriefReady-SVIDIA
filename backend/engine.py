@@ -267,7 +267,27 @@ def _dedupe_spans(spans: list[QuoteSpan]) -> list[QuoteSpan]:
     return kept
 
 
+from functools import lru_cache
+
+
+@lru_cache(maxsize=256)
+def _cached_analyze_json(raw_request: str, scrub_pii: bool, channel_format: str) -> str:
+    res = _analyze_uncached(raw_request, scrub_pii, channel_format)
+    return res.model_dump_json()
+
+
 def analyze_project_request(
+    raw_request: str,
+    scrub_pii: bool = False,
+    channel_format: str = "whatsapp",
+) -> AnalyzeResponse:
+    """High-performance cached entry point around the Two-Pass Verifier Gate."""
+    key_text = raw_request.strip()
+    cached = _cached_analyze_json(key_text, scrub_pii, channel_format)
+    return AnalyzeResponse.model_validate_json(cached)
+
+
+def _analyze_uncached(
     raw_request: str,
     scrub_pii: bool = False,
     channel_format: str = "whatsapp",

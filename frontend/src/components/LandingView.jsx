@@ -7,10 +7,14 @@ export default function LandingView({
   onEnterStudio,
   onQuickAnalyze,
   onOpenLab,
+  onGoAuth,
+  userSession,
+  dbInfo,
   serviceOnline,
   lexiconCount,
 }) {
   const [quickInput, setQuickInput] = useState(SAMPLE_REQUESTS[0].text)
+  const mongoLive = dbInfo?.mode === 'mongodb_atlas' && dbInfo?.connected
 
   function handleQuickRun(e) {
     e.preventDefault()
@@ -33,13 +37,29 @@ export default function LandingView({
 
         <div className="landing-nav-actions">
           <span className="service-status">
-            <i className={serviceOnline ? 'on' : 'off'} />
+            <i className={mongoLive || serviceOnline ? 'on' : 'off'} />
             <span>
-              {serviceOnline
-                ? `VERIFIER API LIVE · ${lexiconCount} LEXICON RULES`
-                : 'DETERMINISTIC ENGINE READY'}
+              {mongoLive
+                ? `MONGODB ATLAS LIVE · ${lexiconCount} RULES`
+                : serviceOnline
+                  ? `API LIVE · ${lexiconCount} LEXICON RULES`
+                  : 'DETERMINISTIC ENGINE READY'}
             </span>
           </span>
+          {userSession ? (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => onEnterStudio()}>
+              {userSession.full_name} →
+            </button>
+          ) : (
+            <>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onGoAuth('login')}>
+                Sign In
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onGoAuth('register')}>
+                Create Account
+              </button>
+            </>
+          )}
           <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenLab}>
             3D Verifier Lab
           </button>

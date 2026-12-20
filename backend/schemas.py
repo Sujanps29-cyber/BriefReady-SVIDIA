@@ -133,3 +133,20 @@ class ExportRequest(BaseModel):
     deliverables_checklist: list[ChecklistItem]
     client_questions: list[ClientQuestion]
     channel_format: Literal["whatsapp", "email", "plain"] = "whatsapp"
+
+
+class UserRegisterInput(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=80)
+    email: str = Field(..., min_length=5, max_length=120)
+    password: str = Field(..., min_length=6, max_length=128)
+    role: str = Field(default="Freelancer", max_length=60)
+
+
+class UserLoginInput(BaseModel):
+    email: str = Field(..., min_length=5, max_length=120)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class SaveBriefInput(BaseModel):
+    payload: dict
+

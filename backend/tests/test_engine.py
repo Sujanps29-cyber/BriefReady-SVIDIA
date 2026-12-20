@@ -85,3 +85,65 @@ def test_http_endpoints_end_to_end() -> None:
     )
     assert e.status_code == 200
     assert "Verified Project Brief" in e.json()["markdown"]
+
+
+def test_auth_and_brief_persistence_lifecycle() -> None:
+    import uuid
+
+    test_email = f"judge-{uuid.uuid4().hex[:6]}@svidia.test"
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Test Judge",
+            "email": test_email,
+            "password": "password123",
+            "role": "Agency Lead",
+        },
+    )
+    assert reg.status_code == 200
+    token = reg.json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Duplicate email rejected
+    dup = client.post(
+        "/api/auth/register",
+        json={"full_name": "Dup", "email": test_email, "password": "password123"},
+    )
+    assert dup.status_code == 409
+
+    # /api/auth/me works
+    me = client.get("/api/auth/me", headers=headers)
+    assert me.status_code == 200
+    assert me.json()["user"]["email"] == test_email
+
+    # Login works
+    login = client.post(
+        "/api/auth/login",
+        json={"email": test_email, "password": "password123"},
+    )
+    assert login.status_code == 200
+
+    # Analyzing while signed in persists to DB
+    a = client.post(
+        "/api/analyze",
+        json={"raw_request": "Build a modern website quickly.", "scrub_pii": False},
+        headers=headers,
+    )
+    assert a.status_code == 200
+    brief_id = a.json()["analysis_id"]
+
+    listed = client.get("/api/briefs", headers=headers)
+    assert listed.status_code == 200
+    assert any(b["analysis_id"] == brief_id for b in listed.json()["briefs"])
+
+    # Delete brief
+    dl = client.delete(f"/api/briefs/{brief_id}", headers=headers)
+    assert dl.status_code == 200
+    assert dl.json()["deleted"] is True
+
+    # Logout invalidates session
+    out = client.post("/api/auth/logout", headers=headers)
+    assert out.status_code == 200
+    me_after = client.get("/api/auth/me", headers=headers)
+    assert me_after.status_code == 401
+
