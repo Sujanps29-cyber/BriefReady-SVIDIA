@@ -38,6 +38,8 @@ const STAGE_DETAILS = {
 export default function ArchitectureLabView({ analysis, lexiconCount, onBackStudio }) {
   const sceneRef = useRef(null)
   const [selectedStage, setSelectedStage] = useState('verifier')
+  const [sceneMode, setSceneMode] = useState('pipeline') // 'pipeline' | 'constellation'
+  const [selectedDepNode, setSelectedDepNode] = useState(null)
   const info = STAGE_DETAILS[selectedStage] || STAGE_DETAILS.verifier
 
   return (
@@ -50,13 +52,31 @@ export default function ArchitectureLabView({ analysis, lexiconCount, onBackStud
       <div className="section-head-row">
         <div>
           <span className="eyebrow">INTERACTIVE WEBGL ARCHITECTURE · THREE.JS</span>
-          <h2>3D Two-Pass Verifier Engine Lab</h2>
+          <h2>
+            {sceneMode === 'pipeline'
+              ? '3D Two-Pass Verifier Engine Lab'
+              : '3D Feature-Dependency Constellation'}
+          </h2>
           <p className="muted-sub">
-            Orbit, zoom, and click any 3D stage to inspect how BriefReady guarantees zero-hallucination
-            quote grounding.
+            Orbit, zoom, and switch modes between the Two-Pass Verifier Pipeline and the live
+            Feature-to-Infrastructure Dependency Constellation.
           </p>
         </div>
-        <div className="lab-actions">
+        <div className="lab-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className={`btn btn-sm ${sceneMode === 'pipeline' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setSceneMode('pipeline')}
+          >
+            Pipeline Mode
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${sceneMode === 'constellation' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setSceneMode('constellation')}
+          >
+            3D Dependency Orbit ({analysis?.dependency_radar?.items?.length ?? 0})
+          </button>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -77,54 +97,80 @@ export default function ArchitectureLabView({ analysis, lexiconCount, onBackStud
             selectedStage={selectedStage}
             onSelectStage={setSelectedStage}
             analysis={analysis}
+            sceneMode={sceneMode}
+            selectedDepNode={selectedDepNode}
+            onSelectDepNode={setSelectedDepNode}
           />
-          <div className="lab-stage-pills">
-            {Object.keys(STAGE_DETAILS).map(key => (
-              <button
-                key={key}
-                type="button"
-                className={`stage-pill ${selectedStage === key ? 'active' : ''}`}
-                onClick={() => setSelectedStage(key)}
-              >
-                {key.toUpperCase()}
-              </button>
-            ))}
-          </div>
+          {sceneMode === 'pipeline' && (
+            <div className="lab-stage-pills">
+              {Object.keys(STAGE_DETAILS).map(key => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`stage-pill ${selectedStage === key ? 'active' : ''}`}
+                  onClick={() => setSelectedStage(key)}
+                >
+                  {key.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <aside className="lab-inspector-card">
-          <span className="card-tag gold-tag">{info.tag}</span>
-          <h3>{info.title}</h3>
-          <p>{info.desc}</p>
+          {sceneMode === 'constellation' ? (
+            <>
+              <span className="card-tag gold-tag">
+                {selectedDepNode ? selectedDepNode.kind.toUpperCase() : '3D DEPENDENCY CONSTELLATION'}
+              </span>
+              <h3>{selectedDepNode ? selectedDepNode.label : 'Click Any Orbital Node'}</h3>
+              <p>
+                {selectedDepNode
+                  ? selectedDepNode.detail
+                  : 'Center gold core represents your Domain Rubric. Blue spheres represent client-requested features; crimson octahedrons show mandatory technical dependencies implied by those features.'}
+              </p>
+              {selectedDepNode?.quote && (
+                <div className="quote-cite-bar" style={{ marginTop: 8 }}>
+                  <span>Source Quote: “{selectedDepNode.quote}”</span>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <span className="card-tag gold-tag">{info.tag}</span>
+              <h3>{info.title}</h3>
+              <p>{info.desc}</p>
 
-          <div className="lab-metric-list">
-            {info.metrics.map(m => (
-              <div key={m} className="lab-metric-chip">
-                <span>✦</span>
-                <span>{m}</span>
+              <div className="lab-metric-list">
+                {info.metrics.map(m => (
+                  <div key={m} className="lab-metric-chip">
+                    <span>✦</span>
+                    <span>{m}</span>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            </>
+          )}
 
           <div className="lab-live-telemetry">
             <span className="eyebrow">LIVE BRIEF TELEMETRY</span>
             <div className="telemetry-grid">
               <div>
-                <small>Clarity Score</small>
-                <strong>{analysis ? `${analysis.clarity_score}%` : '—'}</strong>
+                <small>Readiness</small>
+                <strong>{analysis ? `${analysis.readiness_report?.overall_score ?? analysis.clarity_score}%` : '—'}</strong>
               </div>
               <div>
                 <small>Verified Spans</small>
                 <strong>{analysis ? analysis.quote_spans.length : '—'}</strong>
               </div>
               <div>
-                <small>Lexicon Rules</small>
-                <strong>{lexiconCount}+</strong>
+                <small>Hidden Deps</small>
+                <strong>{analysis?.dependency_radar?.total_mandatory ?? 0}</strong>
               </div>
               <div>
-                <small>Engine Mode</small>
+                <small>Domain Rubric</small>
                 <strong style={{ fontSize: 11 }}>
-                  {analysis?.engine_mode?.includes('Gemini') ? 'Hybrid LLM+Gate' : 'Deterministic Gate'}
+                  {analysis?.domain_assessment?.domain_label || 'Auto'}
                 </strong>
               </div>
             </div>

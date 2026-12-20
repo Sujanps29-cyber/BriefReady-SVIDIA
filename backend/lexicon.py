@@ -319,4 +319,25 @@ SAMPLE_REQUESTS: list[dict[str, str]] = [
             "Please keep the layout minimal and modern and deploy it on Vercel."
         ),
     },
+    {
+        "id": "hinglish-ecommerce-dm",
+        "title": "D2C Fashion · Hinglish WhatsApp",
+        "tag": "Hinglish + Deps",
+        "text": (
+            "Bhai website jaldi chahiye for our ethnic wear store. Thoda modern look hona chahiye. "
+            "Payment option bhi add karna hai and user login with order history. "
+            "Budget abhi fix nahi hai, simple website chahiye but all features should be there."
+        ),
+    },
+    {
+        "id": "contradictory-saas-request",
+        "title": "FinTech · Conflicting Brief",
+        "tag": "Contradictions + Radar",
+        "text": (
+            "We need a simple one-page website on a tight budget of ₹15,000, ready within 5 days. "
+            "Users must have multi-tenant user roles, multiple dashboards, real-time chat, "
+            "file uploads, online payments, and an admin panel with full RBAC analytics. "
+            "Keep it desktop-only on mobile app."
+        ),
+    },
 ]

@@ -22,17 +22,23 @@ from backend.database import (
     ping_database,
     save_user_brief,
 )
+from backend.domains import DOMAIN_PROFILES
 from backend.engine import (
+    analyze_follow_up_turn,
     analyze_project_request,
+    compare_brief_revisions,
     export_markdown_brief,
     format_questions_bundle,
 )
+from backend.intelligence import export_handover_markdown
 from backend.lexicon import AMBIGUITY_LEXICON, LEXICON_COUNT, SAMPLE_REQUESTS
 from backend.schemas import (
     AnalyzeRequest,
     AnalyzeResponse,
     ExportRequest,
+    FollowUpRequest,
     SaveBriefInput,
+    ScopeCompareRequest,
     UserLoginInput,
     UserRegisterInput,
 )
@@ -87,6 +93,21 @@ def health_check() -> dict[str, object]:
 @app.get("/api/samples")
 def get_samples() -> dict[str, object]:
     return {"samples": SAMPLE_REQUESTS}
+
+
+@app.get("/api/domains")
+def get_domains() -> dict[str, object]:
+    return {
+        "domains": [
+            {
+                "id": k,
+                "label": prof.label,
+                "expected_deliverables": prof.expected_deliverables,
+                "missing_checks": prof.missing_checks,
+            }
+            for k, prof in DOMAIN_PROFILES.items()
+        ]
+    }
 
 
 @app.get("/api/lexicon")
@@ -159,6 +180,7 @@ def analyze_endpoint(
         raw_request=payload.raw_request,
         scrub_pii=payload.scrub_pii,
         channel_format=payload.channel_format,
+        domain_override=payload.domain_override,
     )
     user = get_session_user(_extract_bearer(authorization))
     if user:
@@ -170,6 +192,27 @@ def analyze_endpoint(
             details={"analysis_id": result.analysis_id, "clarity_score": result.clarity_score},
         )
     return result
+
+
+@app.post("/api/analyze/follow-up", response_model=AnalyzeResponse)
+def follow_up_endpoint(payload: FollowUpRequest) -> AnalyzeResponse:
+    return analyze_follow_up_turn(payload)
+
+
+@app.post("/api/analyze/compare", response_model=AnalyzeResponse)
+def compare_scope_endpoint(payload: ScopeCompareRequest) -> AnalyzeResponse:
+    return compare_brief_revisions(payload)
+
+
+@app.post("/api/export/handover")
+def export_handover_endpoint(payload: ExportRequest) -> JSONResponse:
+    handover_md = export_handover_markdown(payload)
+    return JSONResponse(
+        {
+            "markdown": handover_md,
+            "json_bundle": payload.model_dump(),
+        }
+    )
 
 
 @app.post("/api/export")

@@ -5,3 +5,10 @@ services:
     buildCommand: pip install -r backend/requirements.txt && cd frontend && npm install && npm run build
     startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
     plan: free
+    envVars:
+      - key: MONGO_URI
+        sync: false
+      - key: MONGO_DB_NAME
+        value: briefready_svidia
+      - key: GEMINI_API_KEY
+        sync: false

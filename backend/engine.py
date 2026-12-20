@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from functools import lru_cache
 import json
 import os
 import re
@@ -9,16 +11,37 @@ import urllib.request
 import uuid
 from typing import Any
 
+from backend.domains import DOMAIN_PROFILES, detect_project_domain
+from backend.hinglish import detect_hinglish_expressions
+from backend.intelligence import (
+    _match_question_answer,
+    analyze_scope_complexity,
+    build_acceptance_criteria,
+    build_dependency_radar,
+    build_readiness_report,
+    build_traceability_matrix,
+    compute_scope_diff,
+    detect_contradictions,
+    make_version_snapshot,
+    predict_project_risks,
+)
 from backend.lexicon import AMBIGUITY_LEXICON, AmbiguityRule
 from backend.schemas import (
+    ActivityEvent,
     AnalyzeResponse,
     AxisBreakdown,
     AxisType,
     ChecklistItem,
     ClientQuestion,
+    ConversationTurn,
+    DomainIdType,
     DraftBrief,
+    ExportRequest,
+    FollowUpRequest,
+    HinglishMatch,
     PriorityType,
     QuoteSpan,
+    ScopeCompareRequest,
     TriagedPoint,
     VerifierAuditItem,
 )
@@ -65,7 +88,7 @@ DELIVERABLE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 
 FEATURE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b(?:user\s+)?(?:login|auth(?:entication)?|sign[- ]?up|SSO|OAuth)\b", re.IGNORECASE), "Authentication"),
-    (re.compile(r"\b(?:Stripe|Razorpay|PayPal|UPI)\s+(?:subscription\s+)?(?:billing|payments?|checkout)?\b|\bonline\s+(?:cake\s+)?orders?\b|\bpayment\s+gateway\b", re.IGNORECASE), "Payments / Ordering"),
+    (re.compile(r"\b(?:Stripe|Razorpay|PayPal|UPI)\s+(?:subscription\s+)?(?:billing|payments?|checkout)?\b|\bonline\s+(?:cake\s+)?(?:orders?|payments?)\b|\bpayment\s+(?:gateway|options?)\b", re.IGNORECASE), "Payments / Ordering"),
     (re.compile(r"\b(?:workout\s+)?video\s+library\b|\bmedia\s+gallery\b", re.IGNORECASE), "Media / Video Library"),
     (re.compile(r"\blive\s+shipment\s+tracking\b|\breal-?time\s+tracking\b", re.IGNORECASE), "Live Tracking"),
     (re.compile(r"\buser\s+roles?\b|\brole-based\s+access\b|\bRBAC\b", re.IGNORECASE), "Role-Based Access"),
@@ -74,6 +97,10 @@ FEATURE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bbooking\s+(?:system|form|calendar)\b|\bappointment\s+scheduling\b", re.IGNORECASE), "Booking / Scheduling"),
     (re.compile(r"\bcontact\s+form\b|\binquiry\s+form\b", re.IGNORECASE), "Lead / Contact Form"),
     (re.compile(r"\bsearch\b|\bfiltering\b|\bcart\b|\bcheckout\b", re.IGNORECASE), "Search / Cart Flow"),
+    (re.compile(r"\breal-?time\s+chat\b|\blive\s+chat\b|\bmessaging\b", re.IGNORECASE), "Real-Time Chat / Messaging"),
+    (re.compile(r"\bfile\s+uploads?\b|\bdocument\s+uploads?\b|\bmedia\s+uploads?\b", re.IGNORECASE), "File Uploads & Storage"),
+    (re.compile(r"\border\s+history\b|\border\s+tracking\b", re.IGNORECASE), "Order History & Tracking"),
+    (re.compile(r"\badmin\s+(?:panel|portal|dashboard)\b|\bmultiple\s+dashboards\b", re.IGNORECASE), "Admin & Analytics Dashboard"),
 ]
 
 DATE_PATTERNS: list[re.Pattern[str]] = [
@@ -109,7 +136,7 @@ CONSTRAINT_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 
 OWNERSHIP_PATTERNS: list[re.Pattern[str]] = [
     re.compile(
-        r"\b(?:we|our\s+team|our\s+\w+\s+team|I|client)\s+(?:will|can|shall)\s+(?:provide|supply|share|send|deliver)\s+[^.;!?\n]{3,65}",
+        r"\b(?:we|our\s+team|our\s+\w+\s+team|I|client)\s+(?:(?:will|can|shall)\s+)?(?:provides?|supply|supplies|shares?|sends?|delivers?)\s+[^.;!?\n]{3,65}",
         re.IGNORECASE,
     ),
     re.compile(
@@ -267,12 +294,14 @@ def _dedupe_spans(spans: list[QuoteSpan]) -> list[QuoteSpan]:
     return kept
 
 
-from functools import lru_cache
-
-
 @lru_cache(maxsize=256)
-def _cached_analyze_json(raw_request: str, scrub_pii: bool, channel_format: str) -> str:
-    res = _analyze_uncached(raw_request, scrub_pii, channel_format)
+def _cached_analyze_json(
+    raw_request: str,
+    scrub_pii: bool,
+    channel_format: str,
+    domain_override: DomainIdType | None,
+) -> str:
+    res = _analyze_uncached(raw_request, scrub_pii, channel_format, domain_override)
     return res.model_dump_json()
 
 
@@ -280,17 +309,65 @@ def analyze_project_request(
     raw_request: str,
     scrub_pii: bool = False,
     channel_format: str = "whatsapp",
+    domain_override: DomainIdType | None = None,
 ) -> AnalyzeResponse:
     """High-performance cached entry point around the Two-Pass Verifier Gate."""
     key_text = raw_request.strip()
-    cached = _cached_analyze_json(key_text, scrub_pii, channel_format)
+    cached = _cached_analyze_json(key_text, scrub_pii, channel_format, domain_override)
     return AnalyzeResponse.model_validate_json(cached)
+
+
+_TOPIC_META: dict[AxisType, tuple[str, str]] = {
+    "deliverables": (
+        "Scope & Deliverables",
+        "Prevents building unquoted pages, screens, or platform targets.",
+    ),
+    "features": (
+        "Core Flows & Integrations",
+        "Defines user workflows, third-party APIs, and security surface before coding.",
+    ),
+    "timeline": (
+        "Schedule & Milestones",
+        "Establishes sprint milestones and prevents missed launch expectations.",
+    ),
+    "ownership": (
+        "Content, Access & Ownership",
+        "Avoids launch blocks waiting on copy, branding assets, or domain access.",
+    ),
+    "constraints": (
+        "Budget, Tech & Compliance",
+        "Aligns budget ceiling, preferred stack, and hosting tier early.",
+    ),
+    "definition_of_done": (
+        "Launch & Definition of Done",
+        "Agrees objective testing, deployment, and repository handover sign-off.",
+    ),
+}
+
+
+def _enrich_question(q: ClientQuestion) -> ClientQuestion:
+    topic, default_why = _TOPIC_META.get(
+        q.axis, ("General Clarification", "Prevents ambiguous assumptions.")
+    )
+    if q.topic_group == "Scope & Deliverables" and q.axis != "deliverables":
+        q.topic_group = topic
+    elif not q.topic_group:
+        q.topic_group = topic
+    if (
+        q.why_it_matters == "Prevents unconfirmed scope assumptions before kickoff."
+        or not q.why_it_matters
+    ):
+        q.why_it_matters = default_why
+    if q.priority == "P0":
+        q.blocks_execution = True
+    return q
 
 
 def _analyze_uncached(
     raw_request: str,
     scrub_pii: bool = False,
     channel_format: str = "whatsapp",
+    domain_override: DomainIdType | None = None,
 ) -> AnalyzeResponse:
     t0 = time.perf_counter()
     original_request = raw_request.strip()
@@ -317,6 +394,9 @@ def _analyze_uncached(
         vague_term: str | None = None,
         unsettled_decision: str | None = None,
         force_match_type: str | None = None,
+        normalized_meaning: str | None = None,
+        turn_index: int = 1,
+        newly_resolved: bool = False,
     ) -> bool:
         verified = verify_quote_span(processed_request, candidate_quote)
         if not verified:
@@ -353,6 +433,9 @@ def _analyze_uncached(
                 span_end=e,
                 vague_term=vague_term,
                 unsettled_decision=unsettled_decision,
+                normalized_meaning=normalized_meaning,
+                turn_index=turn_index,
+                newly_resolved=newly_resolved,
                 verification_status=match_type,  # type: ignore[arg-type]
             )
         )
@@ -366,6 +449,7 @@ def _analyze_uncached(
                 axis=axis,
                 label=title,
                 match_type=match_type,  # type: ignore[arg-type]
+                turn_index=turn_index,
             )
         )
         verifier_audit.append(
@@ -581,6 +665,80 @@ def _analyze_uncached(
                     )
                 )
 
+    # 6.5 Hinglish & Code-Mixed Language Intelligence (preserves original verbatim quotes!)
+    hinglish_pairs = detect_hinglish_expressions(processed_request)
+    hinglish_matches: list[HinglishMatch] = [hm for hm, _ in hinglish_pairs]
+    for hm, h_rule in hinglish_pairs:
+        if h_rule.status == "confirmed":
+            if hm.original_quote.lower() not in seen_quotes_lower:
+                seen_quotes_lower.add(hm.original_quote.lower())
+                if h_rule.axis == "features":
+                    confirmed_feature_phrases.append(f"{h_rule.extracted_title} ({hm.original_quote})")
+                    checklist_items.append(
+                        ChecklistItem(
+                            id=f"chk-{len(checklist_items) + 1}",
+                            title=f"Implement {h_rule.extracted_title} (verbatim: \"{hm.original_quote}\")",
+                            status="confirmed",
+                            checked=False,
+                            citation=hm.original_quote,
+                            axis="features",
+                        )
+                    )
+                add_verified_point(
+                    axis=h_rule.axis,
+                    status="confirmed",
+                    title=f"Code-mixed requirement: {h_rule.extracted_title}",
+                    detail=f'Hinglish phrase normalized to "{h_rule.normalized_meaning}" while preserving original quote.',
+                    candidate_quote=hm.original_quote,
+                    force_match_type="HINGLISH_MATCH",
+                    normalized_meaning=h_rule.normalized_meaning,
+                )
+        else:
+            added = add_verified_point(
+                axis=h_rule.axis,
+                status="unclear",
+                title=f'Code-mixed vague phrase: "{hm.original_quote}"',
+                detail=f'Normalized meaning: "{h_rule.normalized_meaning}". Needs explicit English specification.',
+                candidate_quote=hm.original_quote,
+                vague_term=hm.original_quote,
+                unsettled_decision=h_rule.normalized_meaning,
+                force_match_type="HINGLISH_MATCH",
+                normalized_meaning=h_rule.normalized_meaning,
+            )
+            if added:
+                q_key = f"hinglish:{h_rule.axis}:{hm.original_quote.lower()}"
+                if q_key not in used_question_keys:
+                    used_question_keys.add(q_key)
+                    questions.append(
+                        ClientQuestion(
+                            id=f"q-{len(questions) + 1}",
+                            priority=h_rule.priority,
+                            axis=h_rule.axis,
+                            question=hm.english_question,
+                            reason=f'Code-mixed expression ("{hm.original_quote}") -> {h_rule.normalized_meaning}',
+                            citation=hm.original_quote,
+                            why_it_matters="Converts ambiguous code-mixed intent into verifiable delivery requirements.",
+                            blocks_execution=(h_rule.priority == "P0"),
+                        )
+                    )
+        # Also ask clarification if a confirmed Hinglish feature lacks specific provider details
+        if h_rule.status == "confirmed":
+            q_key = f"hinglish-q:{h_rule.axis}:{hm.original_quote.lower()}"
+            if q_key not in used_question_keys:
+                used_question_keys.add(q_key)
+                questions.append(
+                    ClientQuestion(
+                        id=f"q-{len(questions) + 1}",
+                        priority=h_rule.priority,
+                        axis=h_rule.axis,
+                        question=hm.english_question,
+                        reason=f'Detected code-mixed capability request ("{hm.original_quote}").',
+                        citation=hm.original_quote,
+                        why_it_matters="Confirms exact provider, credentials, and edge flows before development.",
+                        blocks_execution=(h_rule.priority == "P0"),
+                    )
+                )
+
     # 7. Vagueness & Ambiguity Lexicon Scan
     matched_rules: list[tuple[int, AmbiguityRule, str]] = []
     for rule in AMBIGUITY_LEXICON:
@@ -762,17 +920,72 @@ def _analyze_uncached(
                             )
                         )
 
-    # Sort & cap prioritized questions (max 6)
+    # 9. Domain-Adaptive Assessment, Contradictions, Hidden Dependencies & Deduplicated Questions
+    domain_assessment = detect_project_domain(processed_request, domain_override=domain_override)
+    contradictions = detect_contradictions(processed_request, triaged_points)
+    dependency_radar = build_dependency_radar(processed_request)
+
+    for contra in contradictions:
+        q_key = f"contra:{contra.id}"
+        if q_key not in used_question_keys:
+            used_question_keys.add(q_key)
+            questions.append(
+                ClientQuestion(
+                    id=f"q-{len(questions) + 1}",
+                    priority="P0",
+                    axis="deliverables",
+                    question=contra.clarification_question,
+                    reason=f"Contradiction: {contra.title} — {contra.explanation}",
+                    citation=contra.quote_a,
+                    topic_group="Scope Conflicts & Contradictions",
+                    why_it_matters="Cross-clause conflict makes estimation or sprint architecture impossible until reconciled.",
+                    blocks_execution=True,
+                )
+            )
+
+    for dep in dependency_radar.items:
+        q_key = f"dep:{dep.id}"
+        if q_key not in used_question_keys:
+            used_question_keys.add(q_key)
+            questions.append(
+                ClientQuestion(
+                    id=f"q-{len(questions) + 1}",
+                    priority="P1",
+                    axis="features",
+                    question=dep.targeted_question,
+                    reason=f"Hidden technical dependency implied by \"{dep.source_quote}\": {', '.join(dep.mandatory_dependencies[:3])}.",
+                    citation=dep.source_quote,
+                    topic_group="Hidden Technical Dependencies",
+                    why_it_matters="Prevents surprises around infrastructure, storage, third-party accounts, and security scope.",
+                    blocks_execution=True,
+                )
+            )
+
+    # Deduplicate near-identical questions & enrich metadata
+    deduped_questions: list[ClientQuestion] = []
+    seen_q_norms: set[str] = set()
+    for q in questions:
+        norm_q = re.sub(r"[^a-z0-9]+", " ", q.question.lower()).strip()
+        if norm_q in seen_q_norms:
+            continue
+        seen_q_norms.add(norm_q)
+        deduped_questions.append(_enrich_question(q))
+
+    # Sort & cap prioritized questions (up to 8 so contradictions/dependencies fit cleanly)
     prio_rank = {"P0": 0, "P1": 1, "P2": 2}
-    questions.sort(key=lambda q: prio_rank[q.priority])
-    prioritized_questions = questions[:6]
+    deduped_questions.sort(
+        key=lambda q: (prio_rank[q.priority], 0 if q.blocks_execution else 1)
+    )
+    prioritized_questions = deduped_questions[:8]
     for idx, q in enumerate(prioritized_questions, start=1):
         q.id = f"q-{idx}"
 
-    # Compute 6-Axis Breakdown & Clarity Score
+    # Compute Domain-Adjusted 6-Axis Breakdown & Clarity Score
+    active_weights = DOMAIN_PROFILES[domain_assessment.active_domain].axis_weights
     axis_breakdown: list[AxisBreakdown] = []
     total_score = 0.0
-    for axis, label, max_pts in AXIS_META:
+    for axis, label, default_max in AXIS_META:
+        max_pts = active_weights.get(axis, default_max)
         c_cnt = sum(1 for p in triaged_points if p.axis == axis and p.status == "confirmed")
         u_cnt = sum(1 for p in triaged_points if p.axis == axis and p.status == "unclear")
         m_cnt = sum(1 for p in triaged_points if p.axis == axis and p.status == "missing")
@@ -856,10 +1069,38 @@ def _analyze_uncached(
         ),
     )
 
+    complexity_report = analyze_scope_complexity(
+        processed_request,
+        triaged_points,
+        dependency_radar,
+        contradictions,
+        domain_assessment,
+    )
+    acceptance_criteria = build_acceptance_criteria(triaged_points, domain_assessment)
+    risk_predictions = predict_project_risks(
+        triaged_points, contradictions, dependency_radar
+    )
+    readiness_report = build_readiness_report(
+        axis_breakdown,
+        contradictions,
+        dependency_radar,
+        risk_predictions,
+        prioritized_questions,
+        domain_assessment,
+    )
+    traceability_matrix = build_traceability_matrix(
+        triaged_points,
+        prioritized_questions,
+        acceptance_criteria,
+        dependency_radar,
+        risk_predictions,
+    )
+
+    now_iso = datetime.now(timezone.utc).strftime("%H:%M UTC")
     formatted_questions = format_questions_bundle(prioritized_questions)
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
-    return AnalyzeResponse(
+    base_resp = AnalyzeResponse(
         analysis_id=f"br-{uuid.uuid4().hex[:8]}",
         engine_mode=engine_mode,
         latency_ms=elapsed_ms,
@@ -876,7 +1117,46 @@ def _analyze_uncached(
         axis_breakdown=axis_breakdown,
         verifier_audit=verifier_audit,
         formatted_questions=formatted_questions,
+        hinglish_matches=hinglish_matches,
+        domain_assessment=domain_assessment,
+        contradictions=contradictions,
+        dependency_radar=dependency_radar,
+        complexity_report=complexity_report,
+        acceptance_criteria=acceptance_criteria,
+        risk_predictions=risk_predictions,
+        readiness_report=readiness_report,
+        traceability_matrix=traceability_matrix,
+        conversation_turns=[
+            ConversationTurn(
+                turn_index=1,
+                sender="client_initial",
+                label="Initial Client Request",
+                raw_message=original_request,
+                processed_message=processed_request,
+                resolved_questions=[],
+                new_confirmed_count=sum(1 for p in triaged_points if p.status == "confirmed"),
+                clarity_after=clarity_score,
+            )
+        ],
+        versions=[],
+        activity_timeline=[
+            ActivityEvent(
+                timestamp=now_iso,
+                action="Initial Analysis",
+                detail=f"Extracted {sum(1 for p in triaged_points if p.status == 'confirmed')} confirmed points, "
+                f"{len(contradictions)} contradictions, {len(dependency_radar.items)} dependency chains "
+                f"(Clarity {clarity_score}%).",
+            )
+        ],
     )
+    v1 = make_version_snapshot(
+        base_resp,
+        version_num=1,
+        label="v1.0 — Initial Triage",
+        note=f"Automated baseline extracted ({clarity_score}% clarity, {domain_assessment.domain_label}).",
+    )
+    base_resp.versions = [v1]
+    return base_resp
 
 
 def format_questions_bundle(questions: list[ClientQuestion]) -> dict[str, str]:
@@ -961,3 +1241,151 @@ def export_markdown_brief(req: ExportRequest) -> str:
         ),
     ]
     return "\n".join(lines)
+
+
+def analyze_follow_up_turn(req: FollowUpRequest) -> AnalyzeResponse:
+    """Evaluates a follow-up client reply against the active brief with strict substring verification."""
+    base = req.base_analysis
+    reply_text = req.client_reply.strip()
+    active_domain = req.domain_override or base.domain_assessment.active_domain
+
+    # 1. Analyze reply strictly on its own first so every new claim is verified verbatim against reply_text
+    reply_only = _analyze_uncached(
+        reply_text,
+        scrub_pii=req.scrub_pii,
+        channel_format="whatsapp",
+        domain_override=active_domain,
+    )
+    reply_confirmed = [p for p in reply_only.triaged_points if p.status == "confirmed"]
+    reply_quotes_lower = {
+        (p.quote or "").lower() for p in reply_only.triaged_points if p.quote
+    }
+
+    next_turn_idx = len(base.conversation_turns) + 1
+    answered_history: list[ClientQuestion] = [
+        q.model_copy(deep=True)
+        for q in base.client_questions
+        if q.status == "answered"
+    ]
+    newly_resolved_titles: list[str] = []
+    answered_axes: set[AxisType] = set()
+
+    for q in base.client_questions:
+        if q.status != "unanswered":
+            continue
+        matched = _match_question_answer(q, reply_confirmed)
+        if matched and matched.quote:
+            answered_q = q.model_copy(deep=True)
+            answered_q.status = "answered"
+            answered_q.answered_by_quote = matched.quote
+            answered_q.answered_in_turn = next_turn_idx
+            answered_history.append(answered_q)
+            newly_resolved_titles.append(f'{q.priority}: {q.question[:72]} -> "{matched.quote}"')
+            answered_axes.add(q.axis)
+
+    # 2. Build merged verified brief preserving Turn 1 + all client turns chronologically
+    combined_raw = f"{base.original_request}\n\n[{req.turn_label} #{next_turn_idx}]: {reply_text}"
+    merged = _analyze_uncached(
+        combined_raw,
+        scrub_pii=req.scrub_pii,
+        channel_format="whatsapp",
+        domain_override=active_domain,
+    )
+
+    for pt in merged.triaged_points:
+        if pt.quote and pt.quote.lower() in reply_quotes_lower:
+            pt.turn_index = next_turn_idx
+            if pt.status == "confirmed":
+                pt.newly_resolved = True
+
+    for sp in merged.quote_spans:
+        if sp.quote.lower() in reply_quotes_lower:
+            sp.turn_index = next_turn_idx
+
+    for chk in merged.deliverables_checklist:
+        if chk.citation and chk.citation.lower() in reply_quotes_lower:
+            chk.resolved_in_turn = next_turn_idx
+
+    # Keep still-unanswered questions + answered history for complete conversation tracking
+    still_open: list[ClientQuestion] = []
+    seen_answered_q = {q.question.lower() for q in answered_history}
+    for q in merged.client_questions:
+        if q.question.lower() in seen_answered_q:
+            continue
+        # If this axis received a direct verified answer in the reply for a vague term question, skip duplicating
+        if q.axis in answered_axes and q.citation and any(
+            aq.citation and aq.citation.lower() == q.citation.lower()
+            for aq in answered_history
+        ):
+            continue
+        still_open.append(q)
+
+    merged.client_questions = still_open + answered_history
+    merged.formatted_questions = format_questions_bundle(still_open or merged.client_questions)
+
+    # Preserve conversation turns, compute scope diff, append version snapshot & timeline
+    new_turn = ConversationTurn(
+        turn_index=next_turn_idx,
+        sender="client_reply",
+        label=req.turn_label,
+        raw_message=reply_text,
+        processed_message=reply_only.processed_request,
+        resolved_questions=newly_resolved_titles,
+        new_confirmed_count=len(reply_confirmed),
+        clarity_after=merged.clarity_score,
+    )
+    merged.conversation_turns = list(base.conversation_turns) + [new_turn]
+    merged.scope_diff = compute_scope_diff(base, merged)
+
+    next_v = len(base.versions) + 1
+    snap = make_version_snapshot(
+        merged,
+        version_num=next_v,
+        label=f"v{next_v}.0 — {req.turn_label}",
+        note=(
+            f"Merged Turn {next_turn_idx}: +{len(reply_confirmed)} verified reply signal(s), "
+            f"{len(newly_resolved_titles)} question(s) auto-resolved, clarity {base.clarity_score}% -> {merged.clarity_score}%."
+        ),
+    )
+    merged.versions = list(base.versions) + [snap]
+
+    now_iso = datetime.now(timezone.utc).strftime("%H:%M UTC")
+    merged.activity_timeline = list(base.activity_timeline) + [
+        ActivityEvent(
+            timestamp=now_iso,
+            action=f"Follow-Up Turn #{next_turn_idx}",
+            detail=f"Resolved {len(newly_resolved_titles)} open question(s); clarity changed {base.clarity_score}% -> {merged.clarity_score}%.",
+        )
+    ]
+    return merged
+
+
+def compare_brief_revisions(req: ScopeCompareRequest) -> AnalyzeResponse:
+    """Compares a revised client message directly against a baseline brief to detect scope creep or shifts."""
+    base = req.base_analysis
+    active_domain = req.domain_override or base.domain_assessment.active_domain
+    revised = _analyze_uncached(
+        req.revised_request.strip(),
+        scrub_pii=req.scrub_pii,
+        channel_format="whatsapp",
+        domain_override=active_domain,
+    )
+    revised.scope_diff = compute_scope_diff(base, revised)
+
+    next_v = len(base.versions) + 1
+    snap = make_version_snapshot(
+        revised,
+        version_num=next_v,
+        label=f"v{next_v}.0 — Scope Revision",
+        note=revised.scope_diff.summary,
+    )
+    revised.versions = list(base.versions) + [snap]
+    now_iso = datetime.now(timezone.utc).strftime("%H:%M UTC")
+    revised.activity_timeline = list(base.activity_timeline) + [
+        ActivityEvent(
+            timestamp=now_iso,
+            action="Scope Comparison",
+            detail=revised.scope_diff.summary,
+        )
+    ]
+    return revised

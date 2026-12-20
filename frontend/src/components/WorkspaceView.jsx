@@ -1,6 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
-import { SAMPLE_REQUESTS, formatQuestionsClient } from '../data/samplesAndLexicon'
+import {
+  DOMAIN_OPTIONS,
+  SAMPLE_REQUESTS,
+  formatQuestionsClient,
+  recomputeDynamicReadiness,
+} from '../data/samplesAndLexicon'
 
 function HighlightedSourceText({ text, spans, activePointId, onSelectSpan }) {
   const segments = useMemo(() => {
@@ -51,23 +56,51 @@ export default function WorkspaceView({
   setRawInput,
   scrubPii,
   setScrubPii,
+  domainOverride,
+  setDomainOverride,
   loading,
+  followUpLoading,
   analysis,
   userSession,
   dbInfo,
+  focusedPointId,
+  setFocusedPointId,
   onAnalyze,
+  onFollowUpReply,
   onUpdateAnalysis,
   onSaveDraft,
   onOpenLab,
   onOpenXai,
+  onOpenRadar,
+  onOpenTraceability,
+  onOpenHandover,
 }) {
-  const [centerTab, setCenterTab] = useState('triage') // 'triage' | 'brief' | 'checklist'
+  const [centerTab, setCenterTab] = useState('triage') // 'triage' | 'brief' | 'checklist' | 'dod' | 'risks'
   const [statusFilter, setStatusFilter] = useState('all')
   const [activePointId, setActivePointId] = useState(null)
   const [channelFormat, setChannelFormat] = useState('whatsapp')
+  const [questionTab, setQuestionTab] = useState('open') // 'open' | 'answered'
   const [copiedBanner, setCopiedBanner] = useState('')
   const [newChecklistText, setNewChecklistText] = useState('')
   const [newQuestionText, setNewQuestionText] = useState('')
+  const [followUpText, setFollowUpText] = useState('')
+  const [followUpLabel, setFollowUpLabel] = useState('WhatsApp Reply #2')
+  const [newCriterionText, setNewCriterionText] = useState('')
+
+  useEffect(() => {
+    if (focusedPointId) {
+      setActivePointId(focusedPointId)
+      setCenterTab('triage')
+      setStatusFilter('all')
+      setFocusedPointId?.(null)
+    }
+  }, [focusedPointId, setFocusedPointId])
+
+  function applyMutation(mutatorFn) {
+    if (!analysis) return
+    const draft = typeof mutatorFn === 'function' ? mutatorFn(analysis) : mutatorFn
+    onUpdateAnalysis(recomputeDynamicReadiness(draft))
+  }
 
   function flashCopied(label) {
     setCopiedBanner(label)
@@ -91,18 +124,18 @@ export default function WorkspaceView({
 
   function handleSelectSample(sampleText) {
     setRawInput(sampleText)
-    onAnalyze(sampleText, scrubPii)
+    setDomainOverride?.('')
+    onAnalyze(sampleText, scrubPii, '')
   }
 
   function handleBriefFieldChange(field, value) {
-    if (!analysis) return
-    onUpdateAnalysis({
-      ...analysis,
+    applyMutation(prev => ({
+      ...prev,
       draft_brief: {
-        ...analysis.draft_brief,
+        ...prev.draft_brief,
         [field]: value,
       },
-    })
+    }))
   }
 
   function recomputeScores(updatedPoints, prevBreakdown) {
@@ -145,49 +178,52 @@ export default function WorkspaceView({
   }
 
   function handlePointStatusChange(id, newStatus) {
-    if (!analysis) return
-    const updatedPoints = analysis.triaged_points.map(pt =>
-      pt.id === id ? { ...pt, status: newStatus } : pt,
-    )
-    onUpdateAnalysis({
-      ...analysis,
-      triaged_points: updatedPoints,
-      ...recomputeScores(updatedPoints, analysis.axis_breakdown),
+    applyMutation(prev => {
+      const updatedPoints = prev.triaged_points.map(pt =>
+        pt.id === id ? { ...pt, status: newStatus } : pt,
+      )
+      return {
+        ...prev,
+        triaged_points: updatedPoints,
+        ...recomputeScores(updatedPoints, prev.axis_breakdown),
+      }
     })
   }
 
   function handleToggleChecklist(id) {
-    if (!analysis) return
-    const updated = analysis.deliverables_checklist.map(c =>
-      c.id === id ? { ...c, checked: !c.checked } : c,
-    )
-    onUpdateAnalysis({ ...analysis, deliverables_checklist: updated })
+    applyMutation(prev => ({
+      ...prev,
+      deliverables_checklist: prev.deliverables_checklist.map(c =>
+        c.id === id ? { ...c, checked: !c.checked } : c,
+      ),
+    }))
   }
 
   function handleEditChecklistTitle(id, title) {
-    if (!analysis) return
-    const updated = analysis.deliverables_checklist.map(c =>
-      c.id === id ? { ...c, title } : c,
-    )
-    onUpdateAnalysis({ ...analysis, deliverables_checklist: updated })
+    applyMutation(prev => ({
+      ...prev,
+      deliverables_checklist: prev.deliverables_checklist.map(c =>
+        c.id === id ? { ...c, title } : c,
+      ),
+    }))
   }
 
   function handleToggleChecklistStatus(id) {
-    if (!analysis) return
-    const updated = analysis.deliverables_checklist.map(c =>
-      c.id === id
-        ? { ...c, status: c.status === 'confirmed' ? 'to_be_confirmed' : 'confirmed' }
-        : c,
-    )
-    onUpdateAnalysis({ ...analysis, deliverables_checklist: updated })
+    applyMutation(prev => ({
+      ...prev,
+      deliverables_checklist: prev.deliverables_checklist.map(c =>
+        c.id === id
+          ? { ...c, status: c.status === 'confirmed' ? 'to_be_confirmed' : 'confirmed' }
+          : c,
+      ),
+    }))
   }
 
   function handleDeleteChecklist(id) {
-    if (!analysis) return
-    onUpdateAnalysis({
-      ...analysis,
-      deliverables_checklist: analysis.deliverables_checklist.filter(c => c.id !== id),
-    })
+    applyMutation(prev => ({
+      ...prev,
+      deliverables_checklist: prev.deliverables_checklist.filter(c => c.id !== id),
+    }))
   }
 
   function handleAddChecklist(e) {
@@ -209,46 +245,144 @@ export default function WorkspaceView({
   }
 
   function handleEditQuestion(id, question) {
-    if (!analysis) return
-    const updated = analysis.client_questions.map(q =>
-      q.id === id ? { ...q, question } : q,
-    )
-    onUpdateAnalysis({
-      ...analysis,
-      client_questions: updated,
-      formatted_questions: formatQuestionsClient(updated),
+    applyMutation(prev => {
+      const updated = prev.client_questions.map(q =>
+        q.id === id ? { ...q, question } : q,
+      )
+      return {
+        ...prev,
+        client_questions: updated,
+        formatted_questions: formatQuestionsClient(updated.filter(q => q.status !== 'answered')),
+      }
     })
   }
 
   function handleDeleteQuestion(id) {
-    if (!analysis) return
-    const updated = analysis.client_questions.filter(q => q.id !== id)
-    onUpdateAnalysis({
-      ...analysis,
-      client_questions: updated,
-      formatted_questions: formatQuestionsClient(updated),
+    applyMutation(prev => {
+      const updated = prev.client_questions.filter(q => q.id !== id)
+      return {
+        ...prev,
+        client_questions: updated,
+        formatted_questions: formatQuestionsClient(updated.filter(q => q.status !== 'answered')),
+      }
+    })
+  }
+
+  function handleReorderQuestion(id, dir) {
+    applyMutation(prev => {
+      const idx = prev.client_questions.findIndex(q => q.id === id)
+      const target = idx + dir
+      if (idx === -1 || target < 0 || target >= prev.client_questions.length) return prev
+      const copy = [...prev.client_questions]
+      const [item] = copy.splice(idx, 1)
+      copy.splice(target, 0, item)
+      return {
+        ...prev,
+        client_questions: copy,
+        formatted_questions: formatQuestionsClient(copy.filter(q => q.status !== 'answered')),
+      }
+    })
+  }
+
+  function handleToggleQuestionStatus(id) {
+    applyMutation(prev => {
+      const updated = prev.client_questions.map(q =>
+        q.id === id
+          ? {
+              ...q,
+              status: q.status === 'answered' ? 'unanswered' : 'answered',
+              answered_by_quote: q.status === 'answered' ? null : (q.answered_by_quote || 'Marked verified by builder'),
+            }
+          : q,
+      )
+      return {
+        ...prev,
+        client_questions: updated,
+        formatted_questions: formatQuestionsClient(updated.filter(q => q.status !== 'answered')),
+      }
     })
   }
 
   function handleAddQuestion(e) {
     e.preventDefault()
     if (!analysis || !newQuestionText.trim()) return
-    const updated = [
-      ...analysis.client_questions,
-      {
-        id: `q-user-${Date.now()}`,
-        priority: 'P1',
-        axis: 'deliverables',
-        question: newQuestionText.trim(),
-        reason: 'Added manually by builder',
-      },
-    ]
-    onUpdateAnalysis({
-      ...analysis,
-      client_questions: updated,
-      formatted_questions: formatQuestionsClient(updated),
+    applyMutation(prev => {
+      const updated = [
+        ...prev.client_questions,
+        {
+          id: `q-user-${Date.now()}`,
+          priority: 'P1',
+          axis: 'deliverables',
+          question: newQuestionText.trim(),
+          reason: 'Added manually by builder',
+          topic_group: 'Manual Follow-Up',
+          why_it_matters: 'Custom clarification required before development kickoff.',
+          blocks_execution: false,
+          status: 'unanswered',
+        },
+      ]
+      return {
+        ...prev,
+        client_questions: updated,
+        formatted_questions: formatQuestionsClient(updated.filter(q => q.status !== 'answered')),
+      }
     })
     setNewQuestionText('')
+  }
+
+  function handleSetCriterionStatus(id, status) {
+    applyMutation(prev => ({
+      ...prev,
+      acceptance_criteria: (prev.acceptance_criteria || []).map(ac =>
+        ac.id === id ? { ...ac, status } : ac,
+      ),
+    }))
+  }
+
+  function handleEditCriterion(id, criterion) {
+    applyMutation(prev => ({
+      ...prev,
+      acceptance_criteria: (prev.acceptance_criteria || []).map(ac =>
+        ac.id === id ? { ...ac, criterion } : ac,
+      ),
+    }))
+  }
+
+  function handleAddCriterion(e) {
+    e.preventDefault()
+    if (!analysis || !newCriterionText.trim()) return
+    applyMutation(prev => ({
+      ...prev,
+      acceptance_criteria: [
+        ...(prev.acceptance_criteria || []),
+        {
+          id: `ac-user-${Date.now()}`,
+          requirement_id: 'CUSTOM',
+          requirement_title: 'Builder-added deliverable gate',
+          source_quote: null,
+          criterion: newCriterionText.trim(),
+          status: 'Pending',
+        },
+      ],
+    }))
+    setNewCriterionText('')
+  }
+
+  function handleToggleRiskStatus(id) {
+    applyMutation(prev => ({
+      ...prev,
+      risk_predictions: (prev.risk_predictions || []).map(r =>
+        r.id === id ? { ...r, status: r.status === 'open' ? 'mitigated' : 'open' } : r,
+      ),
+    }))
+  }
+
+  async function handleSubmitFollowUp(e) {
+    e.preventDefault()
+    if (!followUpText.trim() || !onFollowUpReply) return
+    await onFollowUpReply(followUpText.trim(), followUpLabel.trim() || 'Client Reply')
+    setFollowUpText('')
+    flashCopied('Merged Client Reply & Updated Clarity')
   }
 
   function buildFullMarkdown() {
@@ -321,7 +455,11 @@ export default function WorkspaceView({
     }
   }, [analysis])
 
-  const formattedBundle = analysis ? formatQuestionsClient(analysis.client_questions) : null
+  const openQuestionsForExport = useMemo(
+    () => (analysis ? analysis.client_questions.filter(q => q.status !== 'answered') : []),
+    [analysis],
+  )
+  const formattedBundle = analysis ? formatQuestionsClient(openQuestionsForExport) : null
 
   const telemetry = useMemo(() => {
     if (!analysis) return null
@@ -398,6 +536,40 @@ export default function WorkspaceView({
             </button>
           ))}
         </div>
+
+        <div className="domain-ribbon">
+          <div className="domain-ribbon-info">
+            <span className="card-tag" style={{ marginBottom: 2 }}>
+              DOMAIN-ADAPTIVE RUBRIC
+            </span>
+            <small>
+              {analysis?.domain_assessment
+                ? `Auto-detected: ${analysis.domain_assessment.domain_label} (${Math.round(analysis.domain_assessment.confidence * 100)}%)`
+                : 'Select or auto-detect client project domain'}
+            </small>
+          </div>
+          <div className="domain-ribbon-select">
+            <label htmlFor="domain-select">Domain Rubric:</label>
+            <select
+              id="domain-select"
+              value={domainOverride || ''}
+              onChange={e => {
+                const nextDom = e.target.value || ''
+                setDomainOverride?.(nextDom)
+                onAnalyze(rawInput, scrubPii, nextDom)
+              }}
+            >
+              <option value="">
+                Auto ({analysis?.domain_assessment?.detected_domain?.replace(/_/g, ' ') || 'Smart Detect'})
+              </option>
+              {DOMAIN_OPTIONS.map(opt => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
       </section>
 
       {copiedBanner && <div className="toast-pill">✓ {copiedBanner}</div>}
@@ -454,7 +626,7 @@ export default function WorkspaceView({
 
       {analysis && (
         <div className="triage-grid">
-          {/* LEFT PANE: IMMUTABLE ORIGINAL REQUEST */}
+          {/* LEFT PANE: IMMUTABLE ORIGINAL REQUEST + HINGLISH + MULTI-TURN CONVERSATION */}
           <section className="glass-card pane-card">
             <div className="pane-header">
               <div>
@@ -481,6 +653,25 @@ export default function WorkspaceView({
               </div>
             )}
 
+            {(analysis.hinglish_matches || []).length > 0 && (
+              <div className="hinglish-box">
+                <div className="hinglish-box-head">
+                  <span className="card-tag gold-tag" style={{ marginBottom: 0 }}>
+                    HINGLISH / CODE-MIXED INTELLIGENCE ({analysis.hinglish_matches.length})
+                  </span>
+                  <small>Original quotes preserved verbatim</small>
+                </div>
+                <div className="hinglish-pills">
+                  {analysis.hinglish_matches.map(hm => (
+                    <div key={hm.id} className="hinglish-pill">
+                      <code>“{hm.original_quote}”</code>
+                      <span>→ {hm.normalized_meaning}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="legend-list">
               <div>
                 <i className="dot emerald" />
@@ -496,19 +687,78 @@ export default function WorkspaceView({
               </div>
             </div>
 
+            {/* MULTI-TURN CLIENT REPLY COMPOSER & HISTORY */}
+            <div className="followup-panel">
+              <div className="followup-head">
+                <span className="card-tag" style={{ marginBottom: 0 }}>
+                  MULTI-TURN CLIENT REPLY
+                </span>
+                <small>Turns: {(analysis.conversation_turns || []).length || 1}</small>
+              </div>
+              <form onSubmit={handleSubmitFollowUp} className="followup-form">
+                <input
+                  type="text"
+                  value={followUpLabel}
+                  onChange={e => setFollowUpLabel(e.target.value)}
+                  placeholder="Turn label (e.g., WhatsApp Reply #2)"
+                  className="followup-label-input"
+                />
+                <textarea
+                  rows={2}
+                  value={followUpText}
+                  onChange={e => setFollowUpText(e.target.value)}
+                  placeholder="Paste client's reply here to verify answers and auto-resolve open P0/P1 questions..."
+                />
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  disabled={followUpLoading || !followUpText.trim()}
+                >
+                  {followUpLoading ? 'Verifying Reply…' : 'Verify & Merge Client Reply →'}
+                </button>
+              </form>
+
+              {(analysis.conversation_turns || []).length > 1 && (
+                <div className="turns-history">
+                  {analysis.conversation_turns.slice(1).map(turn => (
+                    <div key={turn.turn_index} className="turn-card">
+                      <div className="turn-card-top">
+                        <strong>
+                          Turn #{turn.turn_index} · {turn.label}
+                        </strong>
+                        <span className="status-badge confirmed">Clarity {turn.clarity_after}%</span>
+                      </div>
+                      <p className="turn-quote">“{turn.processed_message}”</p>
+                      <small>
+                        {turn.resolved_questions.length > 0
+                          ? `Auto-resolved ${turn.resolved_questions.length} question(s)`
+                          : 'No open questions concretely answered — zero unverified promotions.'}
+                      </small>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="pane-sub-actions">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenRadar}>
+                Conflicts ({(analysis.contradictions || []).filter(c => c.status === 'open').length}) &amp; Radar →
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenTraceability}>
+                Traceability Matrix →
+              </button>
               <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenXai}>
-                6-Axis Clarity XAI →
+                Readiness &amp; XAI →
               </button>
               <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenLab}>
-                3D Verifier View →
+                3D Core View →
               </button>
             </div>
           </section>
 
-          {/* CENTER PANE: TRIAGE / EDITABLE BRIEF / CHECKLIST */}
+          {/* CENTER PANE: TRIAGE / EDITABLE BRIEF / CHECKLIST / DOD / RISKS */}
           <section className="glass-card pane-card">
-            <div className="pane-header">
+            <div className="pane-header" style={{ flexWrap: 'wrap', gap: 10 }}>
               <div className="center-tabs">
                 <button
                   type="button"
@@ -522,7 +772,7 @@ export default function WorkspaceView({
                   className={centerTab === 'brief' ? 'active' : ''}
                   onClick={() => setCenterTab('brief')}
                 >
-                  Editable Brief
+                  Brief
                 </button>
                 <button
                   type="button"
@@ -531,14 +781,35 @@ export default function WorkspaceView({
                 >
                   Checklist ({analysis.deliverables_checklist.length})
                 </button>
+                <button
+                  type="button"
+                  className={centerTab === 'dod' ? 'active' : ''}
+                  onClick={() => setCenterTab('dod')}
+                >
+                  DoD ({(analysis.acceptance_criteria || []).length})
+                </button>
+                <button
+                  type="button"
+                  className={centerTab === 'risks' ? 'active' : ''}
+                  onClick={() => setCenterTab('risks')}
+                >
+                  Complexity &amp; Risks
+                </button>
               </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => copyText(buildFullMarkdown(), 'Copied Full Brief (Markdown)')}
-              >
-                Copy Brief
-              </button>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => copyText(buildFullMarkdown(), 'Copied Full Brief (Markdown)')}
+                >
+                  Copy Brief
+                </button>
+                {onOpenHandover && (
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenHandover}>
+                    Handover ↗
+                  </button>
+                )}
+              </div>
             </div>
 
             {centerTab === 'triage' && (
@@ -571,6 +842,9 @@ export default function WorkspaceView({
                       <div className="point-top">
                         <span className={`status-badge ${pt.status}`}>{pt.status.toUpperCase()}</span>
                         <span className="axis-chip">{pt.axis.replace(/_/g, ' ')}</span>
+                        {pt.newly_resolved && (
+                          <span className="turn-resolved-pill">Turn #{pt.turn_index} Resolved</span>
+                        )}
                         <select
                           aria-label={`Change status for ${pt.title}`}
                           value={pt.status}
@@ -585,6 +859,11 @@ export default function WorkspaceView({
                       </div>
                       <h4>{pt.title}</h4>
                       <p>{pt.detail}</p>
+                      {pt.normalized_meaning && (
+                        <div className="hinglish-meaning-note">
+                          Normalized Hinglish: <strong>{pt.normalized_meaning}</strong>
+                        </div>
+                      )}
                       {pt.quote && (
                         <div className="quote-cite-bar">
                           <span>Cite: “{pt.quote}”</span>
@@ -649,11 +928,14 @@ export default function WorkspaceView({
                         aria-label={`Mark ${item.title}`}
                       />
                       <textarea
-                        rows={3}
+                        rows={2}
                         className="chk-title-input"
                         value={item.title}
                         onChange={e => handleEditChecklistTitle(item.id, e.target.value)}
                       />
+                      {item.resolved_in_turn && (
+                        <span className="turn-resolved-pill">T{item.resolved_in_turn}</span>
+                      )}
                       <button
                         type="button"
                         className={`chk-status-btn ${item.status}`}
@@ -687,25 +969,131 @@ export default function WorkspaceView({
                 </form>
               </div>
             )}
+
+            {centerTab === 'dod' && (
+              <div className="checklist-pane">
+                <div className="dod-banner">
+                  <small>
+                    Every measurable acceptance criterion starts <strong>Pending</strong>. Verify manually after real testing.
+                  </small>
+                </div>
+                <div className="points-scroll">
+                  {(analysis.acceptance_criteria || []).map(ac => (
+                    <div key={ac.id} className={`point-card status-${ac.status === 'Verified' ? 'confirmed' : ac.status === 'Pending' ? 'unclear' : 'missing'}`}>
+                      <div className="point-top">
+                        <span className={`status-badge ${ac.status === 'Verified' ? 'confirmed' : ac.status === 'Pending' ? 'unclear' : 'missing'}`}>
+                          {ac.status.toUpperCase()}
+                        </span>
+                        <span className="axis-chip">{ac.requirement_title}</span>
+                      </div>
+                      <textarea
+                        rows={2}
+                        className="dod-criterion-input"
+                        value={ac.criterion}
+                        onChange={e => handleEditCriterion(ac.id, e.target.value)}
+                      />
+                      <div className="dod-actions-row">
+                        {ac.source_quote && <code>Cite: “{ac.source_quote}”</code>}
+                        <div className="dod-btn-group">
+                          {['Pending', 'Verified', 'Not Applicable'].map(st => (
+                            <button
+                              key={st}
+                              type="button"
+                              className={`dod-st-btn ${ac.status === st ? 'active' : ''}`}
+                              onClick={() => handleSetCriterionStatus(ac.id, st)}
+                            >
+                              {st}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <form className="inline-add-form" onSubmit={handleAddCriterion}>
+                  <input
+                    type="text"
+                    value={newCriterionText}
+                    onChange={e => setNewCriterionText(e.target.value)}
+                    placeholder="Add measurable acceptance criterion..."
+                  />
+                  <button type="submit" className="btn btn-secondary btn-sm">
+                    + Criterion
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {centerTab === 'risks' && (
+              <div className="points-scroll">
+                {analysis.complexity_report && (
+                  <div className="complexity-card">
+                    <div className="point-top">
+                      <span className="status-badge unclear">
+                        COMPLEXITY: {analysis.complexity_report.complexity_level.toUpperCase()}
+                      </span>
+                      <span className="axis-chip">
+                        Completeness: {analysis.complexity_report.completeness_pct}%
+                      </span>
+                    </div>
+                    <div className="complexity-metrics-grid">
+                      <div><small>Features</small><strong>{analysis.complexity_report.feature_count}</strong></div>
+                      <div><small>Integrations</small><strong>{analysis.complexity_report.integration_count}</strong></div>
+                      <div><small>Tech Deps</small><strong>{analysis.complexity_report.dependency_count}</strong></div>
+                      <div><small>Security Surface</small><strong>{analysis.complexity_report.security_surface_count}</strong></div>
+                      <div><small>User Roles</small><strong>{analysis.complexity_report.estimated_role_count}</strong></div>
+                      <div><small>Unresolved</small><strong>{analysis.complexity_report.unresolved_count}</strong></div>
+                    </div>
+                    <p className="complexity-disclaimer">
+                      {analysis.complexity_report.estimation_disclaimer}
+                    </p>
+                  </div>
+                )}
+
+                {(analysis.risk_predictions || []).map(r => (
+                  <div key={r.id} className={`point-card status-${r.status === 'mitigated' ? 'confirmed' : r.severity === 'critical' || r.severity === 'high' ? 'missing' : 'unclear'}`}>
+                    <div className="point-top">
+                      <span className={`status-badge ${r.status === 'mitigated' ? 'confirmed' : 'missing'}`}>
+                        {r.severity.toUpperCase()} · {r.status.toUpperCase()}
+                      </span>
+                      <span className="axis-chip">Heuristic Rule</span>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ marginLeft: 'auto' }}
+                        onClick={() => handleToggleRiskStatus(r.id)}
+                      >
+                        {r.status === 'open' ? 'Mark Mitigated' : 'Reopen'}
+                      </button>
+                    </div>
+                    <h4>{r.category}</h4>
+                    <p>{r.supporting_evidence}</p>
+                    <div className="quote-cite-bar">
+                      <span>Mitigation: {r.recommended_mitigation}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
 
-          {/* RIGHT PANE: CLARITY GAUGE & CLIENT QUESTIONS */}
+          {/* RIGHT PANE: CLARITY GAUGE & QUESTION QUALITY INTELLIGENCE */}
           <section className="glass-card pane-card">
             <div className="pane-header">
               <div>
                 <span className="card-tag gold-tag">RIGHT PANE · CLIENT HANDSHAKE</span>
-                <h3>Scope Clarity &amp; Questions</h3>
+                <h3>Scope Readiness &amp; Questions</h3>
               </div>
               <span
                 className={`clarity-pill ${
-                  analysis.clarity_score >= 75
+                  (analysis.readiness_report?.overall_score ?? analysis.clarity_score) >= 75
                     ? 'high'
-                    : analysis.clarity_score >= 40
+                    : (analysis.readiness_report?.overall_score ?? analysis.clarity_score) >= 40
                       ? 'mid'
                       : 'low'
                 }`}
               >
-                {analysis.clarity_score}%
+                {analysis.readiness_report?.overall_score ?? analysis.clarity_score}%
               </span>
             </div>
 
@@ -713,10 +1101,10 @@ export default function WorkspaceView({
               <div className="clarity-bar-track">
                 <div
                   className="clarity-bar-fill"
-                  style={{ width: `${analysis.clarity_score}%` }}
+                  style={{ width: `${analysis.readiness_report?.overall_score ?? analysis.clarity_score}%` }}
                 />
               </div>
-              <small>{analysis.readiness_label}</small>
+              <small>{analysis.readiness_report?.readiness_label || analysis.readiness_label}</small>
             </div>
 
             <div className="channel-tabs">
@@ -736,29 +1124,70 @@ export default function WorkspaceView({
               ))}
             </div>
 
+            <div className="filter-pills" style={{ marginBottom: 8 }}>
+              <button
+                type="button"
+                className={`filter-pill ${questionTab === 'open' ? 'active' : ''}`}
+                onClick={() => setQuestionTab('open')}
+              >
+                Open ({analysis.client_questions.filter(q => q.status !== 'answered').length})
+              </button>
+              <button
+                type="button"
+                className={`filter-pill ${questionTab === 'answered' ? 'active' : ''}`}
+                onClick={() => setQuestionTab('answered')}
+              >
+                Answered ({analysis.client_questions.filter(q => q.status === 'answered').length})
+              </button>
+            </div>
+
             <div className="questions-list">
-              {analysis.client_questions.map((q, idx) => (
-                <div key={q.id} className="question-card">
-                  <div className="q-top">
-                    <span className={`prio-badge ${q.priority}`}>{q.priority}</span>
-                    <span className="axis-chip">{q.axis.replace(/_/g, ' ')}</span>
-                    <button
-                      type="button"
-                      className="q-del-btn"
-                      onClick={() => handleDeleteQuestion(q.id)}
-                      title="Remove question"
-                    >
-                      ×
-                    </button>
+              {analysis.client_questions
+                .filter(q => (questionTab === 'answered' ? q.status === 'answered' : q.status !== 'answered'))
+                .map((q, idx) => (
+                  <div key={q.id} className={`question-card ${q.status === 'answered' ? 'is-answered' : ''}`}>
+                    <div className="q-top">
+                      <span className={`prio-badge ${q.priority}`}>{q.priority}</span>
+                      <span className="axis-chip">{q.topic_group || q.axis.replace(/_/g, ' ')}</span>
+                      {q.blocks_execution && q.status !== 'answered' && (
+                        <span className="blocker-chip">BLOCKER</span>
+                      )}
+                      <div className="q-controls">
+                        <button type="button" onClick={() => handleReorderQuestion(q.id, -1)} title="Move up">↑</button>
+                        <button type="button" onClick={() => handleReorderQuestion(q.id, 1)} title="Move down">↓</button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleQuestionStatus(q.id)}
+                          title={q.status === 'answered' ? 'Reopen question' : 'Mark answered'}
+                        >
+                          {q.status === 'answered' ? '↺' : '✓'}
+                        </button>
+                        <button
+                          type="button"
+                          className="q-del-btn"
+                          onClick={() => handleDeleteQuestion(q.id)}
+                          title="Remove question"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={q.question}
+                      aria-label={`Question ${idx + 1}`}
+                      onChange={e => handleEditQuestion(q.id, e.target.value)}
+                    />
+                    {q.why_it_matters && (
+                      <small className="q-why-note">Why it matters: {q.why_it_matters}</small>
+                    )}
+                    {q.answered_by_quote && (
+                      <div className="q-answered-bar">
+                        Resolved {q.answered_in_turn ? `(Turn #${q.answered_in_turn})` : ''}: “{q.answered_by_quote}”
+                      </div>
+                    )}
                   </div>
-                  <textarea
-                    rows={3}
-                    value={q.question}
-                    aria-label={`Question ${idx + 1}`}
-                    onChange={e => handleEditQuestion(q.id, e.target.value)}
-                  />
-                </div>
-              ))}
+                ))}
             </div>
 
             <form className="inline-add-form" onSubmit={handleAddQuestion}>

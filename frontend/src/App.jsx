@@ -1,21 +1,27 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
 import './App.css'
-import { API_BASE, SAMPLE_REQUESTS, analyzeClientFallback } from './data/samplesAndLexicon'
+import { API_BASE, SAMPLE_REQUESTS, analyzeClientFallback, recomputeDynamicReadiness } from './data/samplesAndLexicon'
 import LandingView from './components/LandingView'
 import AuthView from './components/AuthView'
 import WorkspaceBackdrop from './components/WorkspaceBackdrop'
 import WorkspaceView from './components/WorkspaceView'
 import ProvenanceExplainerView from './components/ProvenanceExplainerView'
 import DraftLedgerView from './components/DraftLedgerView'
+import ContradictionsAndRadarView from './components/ContradictionsAndRadarView'
+import TraceabilityAndVersionsView from './components/TraceabilityAndVersionsView'
+import HandoverView from './components/HandoverView'
 
 // Lazy-load Three.js / @react-three/fiber so landing & studio load instantaneously
 const ArchitectureLabView = lazy(() => import('./components/ArchitectureLabView'))
 
 const NAV_ITEMS = [
   { id: 'studio', icon: '◈', label: 'BriefReady Studio', group: 'CORE WORKFLOW', tag: 'LIVE' },
-  { id: 'lab', icon: '❖', label: '3D Verifier Lab', group: 'INTELLIGENCE' },
-  { id: 'xai', icon: '⬡', label: 'Clarity & Provenance', group: 'INTELLIGENCE', tag: 'XAI' },
-  { id: 'ledger', icon: '◷', label: 'Draft Ledger', group: 'INTELLIGENCE' },
+  { id: 'radar', icon: '⌖', label: 'Conflicts & Radar', group: 'INTELLIGENCE', tag: 'RADAR' },
+  { id: 'trace', icon: '⊞', label: 'Traceability & Diff', group: 'INTELLIGENCE' },
+  { id: 'xai', icon: '⬡', label: 'Readiness & XAI', group: 'INTELLIGENCE', tag: '9-AXIS' },
+  { id: 'handover', icon: '▤', label: 'Developer Handover', group: 'DELIVERY', tag: 'PDF/MD' },
+  { id: 'lab', icon: '❖', label: '3D Verifier & Orbit', group: 'VISUALIZATION', tag: '3D' },
+  { id: 'ledger', icon: '◷', label: 'Draft Ledger', group: 'DELIVERY' },
 ]
 
 function readLedger() {
@@ -53,7 +59,11 @@ export default function App() {
 
   const [rawInput, setRawInput] = useState(SAMPLE_REQUESTS[0].text)
   const [scrubPii, setScrubPii] = useState(false)
+  const [domainOverride, setDomainOverride] = useState('')
   const [loading, setLoading] = useState(false)
+  const [followUpLoading, setFollowUpLoading] = useState(false)
+  const [compareLoading, setCompareLoading] = useState(false)
+  const [focusedPointId, setFocusedPointId] = useState(null)
   const [serviceOnline, setServiceOnline] = useState(false)
   const [dbInfo, setDbInfo] = useState(null)
   const [lexiconCount, setLexiconCount] = useState(168)
@@ -177,21 +187,23 @@ export default function App() {
     }
   }
 
-  async function runAnalysis(textToAnalyze, piiFlag = scrubPii) {
+  async function runAnalysis(textToAnalyze, piiFlag = scrubPii, nextDomain = domainOverride) {
     const clean = (textToAnalyze || '').trim()
     if (!clean) return
     setLoading(true)
     try {
       const headers = { 'Content-Type': 'application/json' }
       if (authToken) headers.Authorization = `Bearer ${authToken}`
+      const payload = {
+        raw_request: clean,
+        scrub_pii: piiFlag,
+        channel_format: 'whatsapp',
+      }
+      if (nextDomain) payload.domain_override = nextDomain
       const res = await fetch(`${API_BASE}/api/analyze`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({
-          raw_request: clean,
-          scrub_pii: piiFlag,
-          channel_format: 'whatsapp',
-        }),
+        body: JSON.stringify(payload),
       })
       if (!res.ok) throw new Error('API unavailable')
       const data = await res.json()
@@ -203,11 +215,109 @@ export default function App() {
         saveLocalLedger(data)
       }
     } catch {
-      const local = analyzeClientFallback(clean, piiFlag)
+      const local = analyzeClientFallback(clean, piiFlag, nextDomain || null)
       setAnalysis(local)
       saveLocalLedger(local)
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function runFollowUpReply(clientReply, turnLabel = 'WhatsApp Reply #2') {
+    if (!analysis || !clientReply?.trim()) return
+    setFollowUpLoading(true)
+    try {
+      const res = await fetch(`${API_BASE}/api/analyze/follow-up`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          base_analysis: analysis,
+          client_reply: clientReply.trim(),
+          turn_label: turnLabel,
+          scrub_pii: scrubPii,
+          domain_override: domainOverride || null,
+        }),
+      })
+      if (!res.ok) throw new Error('Follow-up API unavailable')
+      const data = await res.json()
+      setServiceOnline(true)
+      setAnalysis(data)
+      saveLocalLedger(data)
+    } catch {
+      const combined = `${analysis.original_request}\n\n[${turnLabel}]: ${clientReply.trim()}`
+      const localMerged = analyzeClientFallback(combined, scrubPii, domainOverride || null)
+      const nextTurns = [
+        ...(analysis.conversation_turns || []),
+        {
+          turn_index: (analysis.conversation_turns?.length || 1) + 1,
+          sender: 'client_reply',
+          label: turnLabel,
+          raw_message: clientReply.trim(),
+          processed_message: clientReply.trim(),
+          resolved_questions: [],
+          new_confirmed_count: localMerged.triaged_points.filter(p => p.status === 'confirmed').length,
+          clarity_after: localMerged.clarity_score,
+        },
+      ]
+      const updated = recomputeDynamicReadiness({
+        ...localMerged,
+        conversation_turns: nextTurns,
+        versions: [
+          ...(analysis.versions || []),
+          ...(localMerged.versions || []).map(v => ({
+            ...v,
+            version_id: `v${(analysis.versions?.length || 1) + 1}.0`,
+            label: `v${(analysis.versions?.length || 1) + 1}.0 — ${turnLabel}`,
+          })),
+        ],
+      })
+      setAnalysis(updated)
+      saveLocalLedger(updated)
+    } finally {
+      setFollowUpLoading(false)
+    }
+  }
+
+  async function runScopeCompare(revisedText) {
+    if (!analysis || !revisedText?.trim()) return
+    setCompareLoading(true)
+    try {
+      const res = await fetch(`${API_BASE}/api/analyze/compare`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          base_analysis: analysis,
+          revised_request: revisedText.trim(),
+          scrub_pii: scrubPii,
+          domain_override: domainOverride || null,
+        }),
+      })
+      if (!res.ok) throw new Error('Compare API unavailable')
+      const data = await res.json()
+      setServiceOnline(true)
+      setAnalysis(data)
+      saveLocalLedger(data)
+    } catch {
+      const revisedLocal = analyzeClientFallback(revisedText.trim(), scrubPii, domainOverride || null)
+      const beforeTitles = new Set(analysis.triaged_points.filter(p => p.status === 'confirmed').map(p => p.title))
+      const afterTitles = new Set(revisedLocal.triaged_points.filter(p => p.status === 'confirmed').map(p => p.title))
+      const added = [...afterTitles].filter(t => !beforeTitles.has(t))
+      const removed = [...beforeTitles].filter(t => !afterTitles.has(t))
+      const diffObj = {
+        before_score: analysis.clarity_score,
+        after_score: revisedLocal.clarity_score,
+        score_delta: revisedLocal.clarity_score - analysis.clarity_score,
+        added_requirements: added,
+        removed_requirements: removed,
+        modified_requirements: [],
+        constraint_shifts: [],
+        scope_creep_warnings: added.length >= 2 ? [`Added ${added.length} new requirements compared to baseline.`] : [],
+        side_by_side: [],
+        summary: `Offline Diff: +${added.length} added, -${removed.length} removed.`,
+      }
+      setAnalysis({ ...revisedLocal, scope_diff: diffObj, versions: [...(analysis.versions || []), ...(revisedLocal.versions || [])] })
+    } finally {
+      setCompareLoading(false)
     }
   }
 
@@ -292,7 +402,7 @@ export default function App() {
     )
   }
 
-  const stageMap = { studio: 0, lab: 2, xai: 3, ledger: 4 }
+  const stageMap = { studio: 0, radar: 1, trace: 2, lab: 2, xai: 3, handover: 4, ledger: 4 }
   const mongoLive = dbInfo?.mode === 'mongodb_atlas' && dbInfo?.connected
 
   return (
@@ -330,7 +440,7 @@ export default function App() {
           </small>
         </div>
 
-        {['CORE WORKFLOW', 'INTELLIGENCE'].map(group => (
+        {['CORE WORKFLOW', 'INTELLIGENCE', 'DELIVERY', 'VISUALIZATION'].map(group => (
           <div key={group} className="nav-group">
             <div className="nav-heading">{group}</div>
             {NAV_ITEMS.filter(item => item.group === group).map(item => (
@@ -437,15 +547,53 @@ export default function App() {
               setRawInput={setRawInput}
               scrubPii={scrubPii}
               setScrubPii={setScrubPii}
+              domainOverride={domainOverride}
+              setDomainOverride={setDomainOverride}
               loading={loading}
+              followUpLoading={followUpLoading}
               analysis={analysis}
               userSession={userSession}
               dbInfo={dbInfo}
+              focusedPointId={focusedPointId}
+              setFocusedPointId={setFocusedPointId}
               onAnalyze={runAnalysis}
+              onFollowUpReply={runFollowUpReply}
               onUpdateAnalysis={setAnalysis}
               onSaveDraft={persistDraft}
               onOpenLab={() => setPage('lab')}
               onOpenXai={() => setPage('xai')}
+              onOpenRadar={() => setPage('radar')}
+              onOpenTraceability={() => setPage('trace')}
+              onOpenHandover={() => setPage('handover')}
+            />
+          )}
+
+          {page === 'radar' && (
+            <ContradictionsAndRadarView
+              analysis={analysis}
+              onUpdateAnalysis={setAnalysis}
+              onBack={() => setPage('studio')}
+            />
+          )}
+
+          {page === 'trace' && (
+            <TraceabilityAndVersionsView
+              analysis={analysis}
+              compareLoading={compareLoading}
+              onCompareScope={runScopeCompare}
+              onUpdateAnalysis={setAnalysis}
+              onJumpToQuote={pid => {
+                if (pid) setFocusedPointId(pid)
+                setPage('studio')
+              }}
+              onBack={() => setPage('studio')}
+            />
+          )}
+
+          {page === 'handover' && (
+            <HandoverView
+              analysis={analysis}
+              onBack={() => setPage('studio')}
             />
           )}
 

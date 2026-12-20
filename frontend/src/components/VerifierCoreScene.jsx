@@ -344,8 +344,180 @@ function SceneContents({ selectedStage, onSelectStage, controlsRef, analysis }) 
   )
 }
 
+function DependencyConstellationContents({ controlsRef, analysis, selectedDepNode, onSelectDepNode }) {
+  const groupRef = useRef()
+  const items = analysis?.dependency_radar?.items || []
+  const domainLabel = analysis?.domain_assessment?.domain_label || 'Verified Brief'
+
+  useFrame((_, delta) => {
+    if (groupRef.current) {
+      groupRef.current.rotation.y += delta * 0.08
+    }
+  })
+
+  const nodes3d = useMemo(() => {
+    const out = []
+    const count = Math.max(items.length, 1)
+    items.forEach((item, idx) => {
+      const angle = (idx / count) * Math.PI * 2
+      const fx = Math.cos(angle) * 2.4
+      const fz = Math.sin(angle) * 2.4
+      const fy = (idx % 2 === 0 ? 0.25 : -0.25)
+      const fPos = [fx, fy, fz]
+      const sats = item.mandatory_dependencies.slice(0, 3).map((dep, sIdx) => {
+        const subAngle = angle + (sIdx - 1) * 0.42
+        return {
+          id: `${item.id}-m-${sIdx}`,
+          label: dep,
+          kind: 'mandatory',
+          parent: item.feature,
+          quote: item.source_quote,
+          pos: [Math.cos(subAngle) * 4.15, fy + (sIdx - 1) * 0.65, Math.sin(subAngle) * 4.15],
+        }
+      })
+      out.push({ item, fPos, sats })
+    })
+    return out
+  }, [items])
+
+  return (
+    <>
+      <color attach="background" args={['#090a0f']} />
+      <fog attach="fog" args={['#090a0f', 10, 22]} />
+      <ambientLight intensity={0.55} />
+      <directionalLight position={[6, 7, 6]} intensity={1.7} color="#f5f5f7" />
+      <pointLight position={[0, 3, 2]} intensity={1.5} color="#38bdf8" />
+      <pointLight position={[-4, -2, -3]} intensity={1.2} color="#f43f5e" />
+      <gridHelper args={[18, 22, '#272a36', '#14161f']} position={[0, -2.35, 0]} />
+
+      <group ref={groupRef}>
+        <mesh onClick={() => onSelectDepNode(null)}>
+          <icosahedronGeometry args={[0.72, 1]} />
+          <meshPhysicalMaterial
+            color="#d4a853"
+            emissive="#785819"
+            emissiveIntensity={0.8}
+            metalness={0.75}
+            roughness={0.18}
+          />
+        </mesh>
+        <WebGLLabel
+          position={[0, -1.12, 0]}
+          title={domainLabel}
+          subtitle={`${items.length} Feature Chains`}
+          accent="#d4a853"
+          active
+          scale={0.95}
+          onClick={() => onSelectDepNode(null)}
+        />
+
+        {nodes3d.map(({ item, fPos, sats }, idx) => (
+          <group key={item.id}>
+            <Line points={[[0, 0, 0], fPos]} color="#38bdf8" lineWidth={1.6} />
+            <DataPulse start={[0, 0, 0]} end={fPos} speed={0.45} offset={idx * 0.2} color="#38bdf8" />
+            <mesh
+              position={fPos}
+              onClick={() =>
+                onSelectDepNode({
+                  label: item.feature,
+                  kind: 'Feature Node',
+                  quote: item.source_quote,
+                  detail: `Mandatory: ${item.mandatory_dependencies.join(', ')} | Missing: ${item.missing_decisions.join('; ')}`,
+                })
+              }
+            >
+              <sphereGeometry args={[0.3, 28, 28]} />
+              <meshPhysicalMaterial
+                color="#38bdf8"
+                emissive="#0369a1"
+                emissiveIntensity={selectedDepNode?.label === item.feature ? 1.2 : 0.6}
+                metalness={0.5}
+                roughness={0.2}
+              />
+            </mesh>
+            <WebGLLabel
+              position={[fPos[0], fPos[1] - 0.5, fPos[2]]}
+              title={item.feature.split('&')[0].trim()}
+              subtitle={`"${item.source_quote}"`}
+              accent="#38bdf8"
+              scale={0.76}
+              active={selectedDepNode?.label === item.feature}
+              onClick={() =>
+                onSelectDepNode({
+                  label: item.feature,
+                  kind: 'Feature Node',
+                  quote: item.source_quote,
+                  detail: `Mandatory: ${item.mandatory_dependencies.join(', ')} | Missing: ${item.missing_decisions.join('; ')}`,
+                })
+              }
+            />
+
+            {sats.map(sat => (
+              <group key={sat.id}>
+                <Line points={[fPos, sat.pos]} color="rgba(244, 63, 94, 0.72)" lineWidth={1.1} />
+                <mesh
+                  position={sat.pos}
+                  onClick={() =>
+                    onSelectDepNode({
+                      label: sat.label,
+                      kind: 'Mandatory Infrastructure Dependency',
+                      quote: sat.quote,
+                      detail: `Required automatically by requested feature "${sat.parent}".`,
+                    })
+                  }
+                >
+                  <octahedronGeometry args={[0.17, 0]} />
+                  <meshStandardMaterial
+                    color="#fb7185"
+                    emissive="#be123c"
+                    emissiveIntensity={selectedDepNode?.label === sat.label ? 1.4 : 0.7}
+                  />
+                </mesh>
+                <WebGLLabel
+                  position={[sat.pos[0], sat.pos[1] - 0.34, sat.pos[2]]}
+                  title={sat.label.slice(0, 22)}
+                  accent="#fb7185"
+                  scale={0.62}
+                  active={selectedDepNode?.label === sat.label}
+                  onClick={() =>
+                    onSelectDepNode({
+                      label: sat.label,
+                      kind: 'Mandatory Infrastructure Dependency',
+                      quote: sat.quote,
+                      detail: `Required automatically by requested feature "${sat.parent}".`,
+                    })
+                  }
+                />
+              </group>
+            ))}
+          </group>
+        ))}
+
+        {items.length === 0 && (
+          <WebGLLabel
+            position={[0, 1.5, 0]}
+            title="No Complex Hidden Dependencies"
+            subtitle="Analyze Payments, Auth, Uploads, or Chat to visualize"
+            accent="#10b981"
+            scale={0.9}
+          />
+        )}
+      </group>
+
+      <OrbitControls
+        ref={controlsRef}
+        enablePan={false}
+        minDistance={4.8}
+        maxDistance={13.5}
+        maxPolarAngle={Math.PI * 0.58}
+        minPolarAngle={Math.PI * 0.2}
+      />
+    </>
+  )
+}
+
 const VerifierCoreScene = forwardRef(function VerifierCoreScene(
-  { selectedStage, onSelectStage, analysis },
+  { selectedStage, onSelectStage, analysis, sceneMode = 'pipeline', selectedDepNode, onSelectDepNode },
   ref,
 ) {
   const controlsRef = useRef()
@@ -362,12 +534,21 @@ const VerifierCoreScene = forwardRef(function VerifierCoreScene(
       camera={{ position: [0, 1.25, 10.6], fov: 46 }}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
     >
-      <SceneContents
-        selectedStage={selectedStage}
-        onSelectStage={onSelectStage}
-        controlsRef={controlsRef}
-        analysis={analysis}
-      />
+      {sceneMode === 'constellation' ? (
+        <DependencyConstellationContents
+          controlsRef={controlsRef}
+          analysis={analysis}
+          selectedDepNode={selectedDepNode}
+          onSelectDepNode={onSelectDepNode}
+        />
+      ) : (
+        <SceneContents
+          selectedStage={selectedStage}
+          onSelectStage={onSelectStage}
+          controlsRef={controlsRef}
+          analysis={analysis}
+        />
+      )}
     </Canvas>
   )
 })

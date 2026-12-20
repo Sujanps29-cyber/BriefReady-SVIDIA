@@ -120,6 +120,7 @@ export default function ProvenanceExplainerView({ analysis, onBackStudio }) {
   const confirmedWeight = axes.reduce((s, a) => s + a.score, 0)
   const gapWeight = Math.max(0, 100 - confirmedWeight)
   const activeAxis = axes[selectedAxisIdx] || axes[0]
+  const readiness = analysis.readiness_report
 
   return (
     <motion.div
@@ -130,17 +131,77 @@ export default function ProvenanceExplainerView({ analysis, onBackStudio }) {
     >
       <div className="section-head-row">
         <div>
-          <span className="eyebrow">EXPLAINABLE BRIEF SCORING &amp; PROVENANCE LEDGER</span>
-          <h2>6-Axis Clarity Waterfall &amp; Verifier Audit</h2>
+          <span className="eyebrow">SMART PROJECT READINESS REPORT &amp; CLARITY WATERFALL</span>
+          <h2>9-Factor Project Readiness &amp; Verifier Audit</h2>
           <p className="muted-sub">
-            Transparent attribution showing how each requirement dimension contributes to the{' '}
-            <strong>{analysis.clarity_score}%</strong> Scope Clarity Score.
+            Transparent score decomposition combining the 6 requirement axes with live contradictions,
+            hidden dependencies, open blockers, and domain checklists.
           </p>
         </div>
         <button type="button" className="btn btn-primary btn-sm" onClick={onBackStudio}>
           Back to Brief Studio →
         </button>
       </div>
+
+      {readiness && (
+        <div className="glass-card readiness-hero-card" style={{ padding: 20, marginBottom: 16 }}>
+          <div className="pane-header" style={{ flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <span className="card-tag gold-tag">CAPABILITY #9 · SMART PROJECT READINESS ENGINE</span>
+              <h3>{readiness.readiness_label}</h3>
+              <p className="muted-sub" style={{ margin: '4px 0 0' }}>{readiness.score_explanation}</p>
+            </div>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              <span className="axis-chip">{analysis.domain_assessment?.domain_label || 'General'}</span>
+              <span className={`clarity-pill ${readiness.overall_score >= 75 ? 'high' : readiness.overall_score >= 45 ? 'mid' : 'low'}`}>
+                {readiness.overall_score}% READY
+              </span>
+            </div>
+          </div>
+
+          <div className="readiness-penalties-grid">
+            <div className="r-stat">
+              <small>6-Axis Base Score</small>
+              <strong>{analysis.clarity_score}%</strong>
+            </div>
+            <div className="r-stat">
+              <small>Contradiction Penalty</small>
+              <strong style={{ color: readiness.contradiction_penalty > 0 ? 'var(--crimson)' : 'var(--positive)' }}>
+                -{readiness.contradiction_penalty}%
+              </strong>
+            </div>
+            <div className="r-stat">
+              <small>Hidden Dependency Penalty</small>
+              <strong style={{ color: readiness.dependency_gap_penalty > 0 ? 'var(--amber)' : 'var(--positive)' }}>
+                -{readiness.dependency_gap_penalty}%
+              </strong>
+            </div>
+            <div className="r-stat">
+              <small>Open Client Questions</small>
+              <strong>{readiness.unresolved_questions_count}</strong>
+            </div>
+            <div className="r-stat">
+              <small>Heuristic Technical Risks</small>
+              <strong>{readiness.technical_risks_count}</strong>
+            </div>
+          </div>
+
+          <div className="handover-grid-2" style={{ marginTop: 14 }}>
+            <div className="handover-block">
+              <h4>Major Execution Blockers ({readiness.major_blockers.length})</h4>
+              <ul className="handover-ul">
+                {readiness.major_blockers.map((b, i) => <li key={i}>{b}</li>)}
+              </ul>
+            </div>
+            <div className="handover-block">
+              <h4>Recommended Next Steps</h4>
+              <ul className="handover-ul">
+                {readiness.recommended_next_steps.map((s, i) => <li key={i}>{s}</li>)}
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="xai-top-grid">
         <div className="glass-card" style={{ padding: 20 }}>

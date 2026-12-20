@@ -147,3 +147,180 @@ def test_auth_and_brief_persistence_lifecycle() -> None:
     me_after = client.get("/api/auth/me", headers=headers)
     assert me_after.status_code == 401
 
+
+def test_hinglish_code_mixed_intelligence_preserves_quotes() -> None:
+    raw = (
+        "Website jaldi chahiye. Thoda modern look hona chahiye. "
+        "Payment option bhi add karna hai. Budget abhi fix nahi hai. "
+        "Simple website chahiye but all features should be there."
+    )
+    res = analyze_project_request(raw)
+    assert len(res.hinglish_matches) >= 4
+    # Every Hinglish match must preserve the exact verbatim quote in the original string
+    for hm in res.hinglish_matches:
+        assert raw[hm.span_start : hm.span_end] == hm.original_quote
+        assert hm.original_quote in res.processed_request
+    # Payment option confirmed as Hinglish feature with original quote preserved
+    confirmed_quotes = " ".join((p.quote or "") for p in res.triaged_points if p.status == "confirmed")
+    assert "Payment option" in confirmed_quotes
+    # All points claiming Hinglish quotes must exist verbatim in original text
+    for pt in res.triaged_points:
+        if pt.quote:
+            assert pt.quote.lower() in raw.lower()
+    # Clarification questions must be readable English without unformatted placeholders
+    assert any("timeline" in q.question.lower() or "date" in q.question.lower() for q in res.client_questions)
+    assert all("{" not in q.question and "}" not in q.question for q in res.client_questions)
+
+
+def test_contradiction_detection_and_unrelated_isolation() -> None:
+    conflict_text = (
+        "We need a simple one-page website on a tight budget of ₹15,000, ready within 5 days. "
+        "Users need multiple dashboards, user roles, real-time chat, online payments, "
+        "and a desktop-only layout for our mobile app."
+    )
+    res = analyze_project_request(conflict_text)
+    assert len(res.contradictions) >= 2
+    for c in res.contradictions:
+        assert c.quote_a.lower() in conflict_text.lower()
+        assert c.quote_b.lower() in conflict_text.lower()
+        assert c.clarification_question
+
+    # Unrelated clean statement must NOT produce false contradictions
+    clean = (
+        "Build a clean 4-page architecture portfolio website (Home, Projects, About, Contact) "
+        "before 10th February. We will supply all photos and deploy on Vercel."
+    )
+    clean_res = analyze_project_request(clean)
+    assert len(clean_res.contradictions) == 0
+
+
+def test_hidden_dependency_radar_and_graph() -> None:
+    raw = (
+        "Build a web platform with user login, online payments, file uploads, "
+        "real-time chat, location tracking, and an admin dashboard."
+    )
+    res = analyze_project_request(raw)
+    radar = res.dependency_radar
+    assert len(radar.items) >= 5
+    assert radar.total_mandatory >= 10
+    assert radar.total_optional >= 5
+    assert len(radar.nodes) > len(radar.items)
+    assert len(radar.edges) >= radar.total_mandatory
+    feature_names = {item.feature for item in radar.items}
+    assert any("Payment" in f for f in feature_names)
+    assert any("Chat" in f for f in feature_names)
+    assert any("File" in f for f in feature_names)
+
+
+def test_domain_adaptive_analysis_and_manual_override() -> None:
+    dom_resp = client.get("/api/domains")
+    assert dom_resp.status_code == 200
+    assert len(dom_resp.json()["domains"]) == 9
+
+    ai_text = "Build an AI RAG chatbot using LLM embeddings and vector database with document uploads."
+    ai_res = analyze_project_request(ai_text)
+    assert ai_res.domain_assessment.detected_domain == "ai_ml_project"
+    assert ai_res.domain_assessment.active_domain == "ai_ml_project"
+
+    overridden = analyze_project_request(ai_text, domain_override="saas_application")
+    assert overridden.domain_assessment.detected_domain == "ai_ml_project"
+    assert overridden.domain_assessment.active_domain == "saas_application"
+    assert "SaaS" in overridden.domain_assessment.domain_label
+
+
+def test_multi_turn_follow_up_resolution_and_history() -> None:
+    base = analyze_project_request("Build a modern website quickly.")
+    assert base.clarity_score < 40
+
+    follow = client.post(
+        "/api/analyze/follow-up",
+        json={
+            "base_analysis": base.model_dump(),
+            "turn_label": "WhatsApp Reply #2",
+            "client_reply": (
+                "We need Home, Menu, About, Contact pages with user login and Stripe payments by 25th January 2027. "
+                "Our team provides all photos and copy. Budget is ₹80,000 and please deploy it on Vercel."
+            ),
+        },
+    )
+    assert follow.status_code == 200
+    updated = follow.json()
+    assert updated["clarity_score"] > base.clarity_score
+    assert len(updated["conversation_turns"]) == 2
+    assert len(updated["versions"]) == 2
+    assert updated["scope_diff"]["score_delta"] > 0
+    answered = [q for q in updated["client_questions"] if q["status"] == "answered"]
+    assert len(answered) >= 2
+    for q in answered:
+        assert q["answered_by_quote"]
+    assert any(p["newly_resolved"] is True and p["turn_index"] == 2 for p in updated["triaged_points"])
+
+    # Vague follow-up must NEVER mark questions resolved without concrete evidence
+    vague_follow = client.post(
+        "/api/analyze/follow-up",
+        json={
+            "base_analysis": base.model_dump(),
+            "turn_label": "Vague Reply",
+            "client_reply": "Maybe later we will decide on something nice.",
+        },
+    )
+    assert vague_follow.status_code == 200
+    vf = vague_follow.json()
+    assert len(vf["conversation_turns"][-1]["resolved_questions"]) == 0
+    assert vf["clarity_score"] <= base.clarity_score
+
+
+def test_scope_comparison_and_handover_export() -> None:
+    base = analyze_project_request("Build a 4-page portfolio website (Home, Projects, About, Contact).")
+    comp = client.post(
+        "/api/analyze/compare",
+        json={
+            "base_analysis": base.model_dump(),
+            "revised_request": (
+                "Build a 4-page portfolio website with online payments, real-time chat, "
+                "file uploads, and multi-tenant user roles."
+            ),
+        },
+    )
+    assert comp.status_code == 200
+    cdata = comp.json()
+    diff = cdata["scope_diff"]
+    assert len(diff["added_requirements"]) >= 2
+    assert len(diff["scope_creep_warnings"]) >= 1
+
+    # Acceptance criteria must always start as Pending (never auto-verified)
+    criteria = cdata["acceptance_criteria"]
+    assert len(criteria) >= 2
+    assert all(c["status"] == "Pending" for c in criteria)
+
+    # Traceability Matrix & Heuristic Risks
+    assert len(cdata["traceability_matrix"]) >= 2
+    assert all(r["is_heuristic"] is True for r in cdata["risk_predictions"])
+    assert "no costs" in cdata["complexity_report"]["estimation_disclaimer"].lower()
+
+    # Handover export endpoint
+    ho = client.post(
+        "/api/export/handover",
+        json={
+            "original_request": cdata["original_request"],
+            "clarity_score": cdata["clarity_score"],
+            "draft_brief": cdata["draft_brief"],
+            "triaged_points": cdata["triaged_points"],
+            "deliverables_checklist": cdata["deliverables_checklist"],
+            "client_questions": cdata["client_questions"],
+            "domain_assessment": cdata["domain_assessment"],
+            "contradictions": cdata["contradictions"],
+            "dependency_radar": cdata["dependency_radar"],
+            "acceptance_criteria": cdata["acceptance_criteria"],
+            "risk_predictions": cdata["risk_predictions"],
+            "traceability_matrix": cdata["traceability_matrix"],
+            "complexity_report": cdata["complexity_report"],
+        },
+    )
+    assert ho.status_code == 200
+    hjson = ho.json()
+    assert "Developer Project Handover" in hjson["markdown"]
+    assert "Definition of Done" in hjson["markdown"]
+    assert "Traceability Provenance" in hjson["markdown"]
+
+
