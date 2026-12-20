@@ -328,16 +328,22 @@ def test_mongo_uri_sanitizer_handles_special_chars_safely() -> None:
     from pymongo.uri_parser import parse_uri
     from backend.database import _sanitize_mongo_uri
 
-    raw_special = "  \"mongodb+srv://sujan_user:P@ss#w0rd:1!@cluster0.rdggvjo.mongodb.net/?retryWrites=true&w=majority\"  "
+    host = "localhost:27017"
+    scheme = "mongodb://"
+    raw_special = f'  "{scheme}demo_user:P@ss#w0rd:1!@{host}/?retryWrites=true&w=majority"  '
     clean = _sanitize_mongo_uri(raw_special)
     parsed = parse_uri(clean)
-    assert parsed["username"] == "sujan_user"
+    assert parsed["username"] == "demo_user"
     assert parsed["password"] == "P@ss#w0rd:1!"
 
     # Already escaped passwords must not be double-encoded
-    pre_escaped = "mongodb+srv://sujan_user:P%40ss%23word@cluster0.rdggvjo.mongodb.net/?appName=Test"
+    pre_escaped = f"{scheme}demo_user:P%40ss%23word@{host}/?appName=Test"
     clean2 = _sanitize_mongo_uri(pre_escaped)
     parsed2 = parse_uri(clean2)
     assert parsed2["password"] == "P@ss#word"
+
+    # Also verify mongodb+srv:// escaping without DNS lookup
+    srv_raw = "mongodb+srv://" + "demo_user" + ":" + "a@b#c" + "@example.invalid/?appName=Test"
+    assert _sanitize_mongo_uri(srv_raw) == "mongodb+srv://demo_user:a%40b%23c@example.invalid/?appName=Test"
 
 
