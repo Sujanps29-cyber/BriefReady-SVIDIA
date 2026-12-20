@@ -324,3 +324,20 @@ def test_scope_comparison_and_handover_export() -> None:
     assert "Traceability Provenance" in hjson["markdown"]
 
 
+def test_mongo_uri_sanitizer_handles_special_chars_safely() -> None:
+    from pymongo.uri_parser import parse_uri
+    from backend.database import _sanitize_mongo_uri
+
+    raw_special = "  \"mongodb+srv://sujan_user:P@ss#w0rd:1!@cluster0.rdggvjo.mongodb.net/?retryWrites=true&w=majority\"  "
+    clean = _sanitize_mongo_uri(raw_special)
+    parsed = parse_uri(clean)
+    assert parsed["username"] == "sujan_user"
+    assert parsed["password"] == "P@ss#w0rd:1!"
+
+    # Already escaped passwords must not be double-encoded
+    pre_escaped = "mongodb+srv://sujan_user:P%40ss%23word@cluster0.rdggvjo.mongodb.net/?appName=Test"
+    clean2 = _sanitize_mongo_uri(pre_escaped)
+    parsed2 = parse_uri(clean2)
+    assert parsed2["password"] == "P@ss#word"
+
+

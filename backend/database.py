@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+from urllib.parse import quote, unquote
 import uuid
 from typing import Any
 
@@ -86,16 +87,40 @@ def _ensure_sqlite() -> sqlite3.Connection:
     return conn
 
 
+def _sanitize_mongo_uri(raw_uri: str) -> str:
+    """Safely RFC-3986 percent-encodes username/password in MongoDB URIs without double-encoding."""
+    uri = raw_uri.strip().strip('"').strip("'")
+    for scheme in ("mongodb+srv://", "mongodb://"):
+        if uri.startswith(scheme):
+            rest = uri[len(scheme) :]
+            authority, sep, tail = rest.partition("/")
+            if "@" in authority:
+                userinfo, _, hostpart = authority.rpartition("@")
+                if ":" in userinfo:
+                    raw_user, _, raw_pass = userinfo.partition(":")
+                    safe_user = quote(unquote(raw_user), safe="-._~")
+                    safe_pass = quote(unquote(raw_pass), safe="-._~")
+                    return f"{scheme}{safe_user}:{safe_pass}@{hostpart}{sep}{tail}"
+            break
+    return uri
+
+
 def get_mongo_client() -> MongoClient | None:
     global _client
-    if not MONGO_URI or "<username>" in MONGO_URI or "<password>" in MONGO_URI:
+    raw = MONGO_URI.strip()
+    if not raw or "<username>" in raw or "<password>" in raw:
         return None
     if _client is None:
-        _client = MongoClient(
-            MONGO_URI,
-            serverSelectionTimeoutMS=3000,
-            connectTimeoutMS=3000,
-        )
+        try:
+            clean_uri = _sanitize_mongo_uri(raw)
+            _client = MongoClient(
+                clean_uri,
+                serverSelectionTimeoutMS=3000,
+                connectTimeoutMS=3000,
+            )
+        except PyMongoError:
+            _client = None
+            return None
     return _client
 
 
@@ -110,11 +135,11 @@ def init_database() -> bool:
     """Initializes MongoDB Atlas indexes when MONGO_URI is live, else local SQLite fallback."""
     global _mongo_ready
     _ensure_sqlite().close()
-    db = get_db()
-    if db is None:
-        _mongo_ready = False
-        return False
     try:
+        db = get_db()
+        if db is None:
+            _mongo_ready = False
+            return False
         db.command("ping")
         db.users.create_index([("email", ASCENDING)], unique=True)
         db.sessions.create_index([("token", ASCENDING)], unique=True)
