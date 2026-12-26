@@ -2116,13 +2116,6 @@ button {
   text-shadow: 0 2px 18px rgba(0, 0, 0, 0.92);
 }
 
-.editorial-hero > div:first-child {
-  padding: 18px 20px;
-  border-radius: 16px;
-  background: radial-gradient(circle at 30% 40%, rgba(7, 8, 12, 0.72), rgba(7, 8, 12, 0.42));
-  backdrop-filter: blur(8px);
-}
-
 .glass-header-strip {
   padding: 18px 22px;
   border-radius: 14px;
