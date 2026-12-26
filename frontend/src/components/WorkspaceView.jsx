@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
+  API_BASE,
   DOMAIN_OPTIONS,
   SAMPLE_REQUESTS,
   formatQuestionsClient,
@@ -86,6 +87,8 @@ export default function WorkspaceView({
   const [followUpText, setFollowUpText] = useState('')
   const [followUpLabel, setFollowUpLabel] = useState('WhatsApp Reply #2')
   const [newCriterionText, setNewCriterionText] = useState('')
+  const [shareState, setShareState] = useState(null) // { token, share_url, share_path, status, sign_off }
+  const [shareBusy, setShareBusy] = useState(false)
 
   useEffect(() => {
     if (focusedPointId) {
@@ -385,6 +388,55 @@ export default function WorkspaceView({
     flashCopied('Merged Client Reply & Updated Clarity')
   }
 
+  async function handleCreateShareLink() {
+    if (!analysis || shareBusy) return
+    setShareBusy(true)
+    try {
+      const res = await fetch(`${API_BASE}/api/share`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          analysis,
+          client_name: 'Client',
+          project_title: analysis.domain_assessment?.domain_label || 'Project Brief Review',
+          builder_note: 'Please confirm open questions and approve the verified scope below.',
+        }),
+      })
+      if (!res.ok) throw new Error('Share link failed')
+      const data = await res.json()
+      const fullUrl = `${window.location.origin}${data.share_path}`
+      setShareState({ ...data, share_url: fullUrl })
+      await copyText(fullUrl, 'Copied Shareable Client Link!')
+    } catch {
+      flashCopied('Share link needs the live FastAPI backend')
+    } finally {
+      setShareBusy(false)
+    }
+  }
+
+  async function handleSyncShareLink() {
+    if (!shareState?.token || shareBusy) return
+    setShareBusy(true)
+    try {
+      const res = await fetch(`${API_BASE}/api/share/${encodeURIComponent(shareState.token)}/sync`)
+      if (!res.ok) throw new Error('Sync failed')
+      const data = await res.json()
+      setShareState(prev => ({ ...prev, status: data.status, sign_off: data.sign_off, responses_count: data.responses_count }))
+      if (data.analysis) {
+        onUpdateAnalysis(recomputeDynamicReadiness(data.analysis))
+      }
+      flashCopied(
+        data.status === 'signed_off'
+          ? 'Synced! Client SIGNED OFF this brief'
+          : `Synced (${data.responses_count || 0} client reply(s))`,
+      )
+    } catch {
+      flashCopied('Unable to sync share link right now')
+    } finally {
+      setShareBusy(false)
+    }
+  }
+
   function buildFullMarkdown() {
     if (!analysis) return ''
     const b = analysis.draft_brief
@@ -657,13 +709,14 @@ export default function WorkspaceView({
               <div className="hinglish-box">
                 <div className="hinglish-box-head">
                   <span className="card-tag gold-tag" style={{ marginBottom: 0 }}>
-                    HINGLISH / CODE-MIXED INTELLIGENCE ({analysis.hinglish_matches.length})
+                    REGIONAL CODE-MIXED NLP ({analysis.hinglish_matches.length})
                   </span>
-                  <small>Original quotes preserved verbatim</small>
+                  <small>5 Indian languages · Original quotes preserved</small>
                 </div>
                 <div className="hinglish-pills">
                   {analysis.hinglish_matches.map(hm => (
                     <div key={hm.id} className="hinglish-pill">
+                      <span className="lang-pill">{hm.language || 'Hinglish'}</span>
                       <code>“{hm.original_quote}”</code>
                       <span>→ {hm.normalized_meaning}</span>
                     </div>
@@ -1228,6 +1281,42 @@ export default function WorkspaceView({
                   Download JSON
                 </button>
               </div>
+            </div>
+
+            {/* ROUND 3 IMPROVEMENT #1: SHAREABLE CLIENT SIGN-OFF LINK */}
+            <div className="share-box-studio">
+              <div className="share-box-head">
+                <span className="card-tag gold-tag" style={{ marginBottom: 0 }}>
+                  SHAREABLE CLIENT LINK
+                </span>
+                {shareState && (
+                  <span className={`status-badge ${shareState.status === 'signed_off' ? 'confirmed' : 'unclear'}`}>
+                    {shareState.status === 'signed_off' ? 'SIGNED OFF' : shareState.status === 'client_replied' ? 'REPLIED' : 'AWAITING'}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ width: '100%' }}
+                disabled={shareBusy}
+                onClick={handleCreateShareLink}
+              >
+                {shareBusy ? 'Creating Link…' : shareState ? 'Regenerate Client Clarification Link' : 'Generate Shareable Client Link →'}
+              </button>
+              {shareState?.share_url && (
+                <div className="share-link-actions">
+                  <input type="text" readOnly value={shareState.share_url} className="share-mini-input" />
+                  <div className="export-row-2">
+                    <a href={shareState.share_path} target="_blank" rel="noreferrer" className="btn btn-secondary btn-sm">
+                      Open Portal ↗
+                    </a>
+                    <button type="button" className="btn btn-primary btn-sm" disabled={shareBusy} onClick={handleSyncShareLink}>
+                      Sync Replies
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </section>
         </div>

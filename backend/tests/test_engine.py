@@ -347,3 +347,146 @@ def test_mongo_uri_sanitizer_handles_special_chars_safely() -> None:
     assert _sanitize_mongo_uri(srv_raw) == "mongodb+srv://demo_user:a%40b%23c@example.invalid/?appName=Test"
 
 
+def test_round3_fast_ping_and_empty_input_guard() -> None:
+    p = client.get("/api/ping")
+    assert p.status_code == 200
+    assert p.json()["ok"] is True
+
+    bad = client.post("/api/analyze", json={"raw_request": "     "})
+    assert bad.status_code == 400
+
+
+def test_round3_regional_code_mixed_nlp_all_five_languages() -> None:
+    langs = client.get("/api/languages")
+    assert langs.status_code == 200
+    assert len(langs.json()["languages"]) == 5
+
+    samples = {
+        "Kannada-English": "Website bega beku. Channagide modern look irbeku. Payment option haakbeku. Budget innu fix aagilla.",
+        "Tamil-English": "Website seekiram venum. Nalla modern look irukkanum. Payment option add pannanum. Budget innum fix pannala.",
+        "Telugu-English": "Website twaraga kavali. Manchi modern look undali. Payment option add cheyali. Budget inka fix avvaledu.",
+        "Marathi-English": "Website lavkar pahije. Changla modern look hava. Payment option add karaycha aahe. Budget ajun fix nahiye.",
+    }
+    for expected_lang, text in samples.items():
+        res = analyze_project_request(text)
+        found_langs = {m.language for m in res.hinglish_matches}
+        assert expected_lang in found_langs, f"Expected {expected_lang}, got {found_langs}"
+        for m in res.hinglish_matches:
+            # Strict quote preservation & no unformatted placeholders
+            assert text[m.span_start : m.span_end] == m.original_quote
+            assert "{" not in m.english_question and "}" not in m.english_question
+
+
+def test_round3_shareable_client_link_and_sign_off_lifecycle() -> None:
+    base = analyze_project_request("Build a modern website quickly.")
+    created = client.post(
+        "/api/share",
+        json={
+            "analysis": base.model_dump(),
+            "client_name": "Anita Rao",
+            "project_title": "Studio Website",
+            "builder_note": "Please confirm timeline and payment gateway.",
+        },
+    )
+    assert created.status_code == 200
+    token = created.json()["token"]
+    assert created.json()["share_path"].startswith("/?share=")
+
+    # Invalid token returns clean 404
+    missing = client.get("/api/share/nonexistent-token-12345")
+    assert missing.status_code == 404
+
+    fetched = client.get(f"/api/share/{token}")
+    assert fetched.status_code == 200
+    assert fetched.json()["status"] == "awaiting_client"
+
+    # Vague response must not resolve questions or falsely raise clarity
+    vague_resp = client.post(
+        f"/api/share/{token}/respond",
+        json={
+            "responder_name": "Anita Rao",
+            "answer_text": "Maybe we will confirm next time.",
+        },
+    )
+    assert vague_resp.status_code == 200
+    assert vague_resp.json()["responses"][-1]["resolved_questions_count"] == 0
+
+    # Concrete reply + sign-off updates record, audit trail, and sync endpoint
+    real_resp = client.post(
+        f"/api/share/{token}/respond",
+        json={
+            "responder_name": "Anita Rao",
+            "answer_text": "We need Home, About, Contact pages with Stripe payments by 28th January 2027. Our team provides photos and text. Budget is ₹75,000, deploy on Vercel.",
+            "approve_sign_off": True,
+            "sign_off_note": "Approved scope for v1 build.",
+        },
+    )
+    assert real_resp.status_code == 200
+    rdoc = real_resp.json()
+    assert rdoc["status"] == "signed_off"
+    assert rdoc["sign_off"]["approved_by"] == "Anita Rao"
+    assert rdoc["analysis"]["clarity_score"] > base.clarity_score
+
+    synced = client.get(f"/api/share/{token}/sync")
+    assert synced.status_code == 200
+    assert synced.json()["status"] == "signed_off"
+    assert len(synced.json()["audit_trail"]) >= 3
+
+
+def test_round3_intake_webhooks_and_sprint_board_exports() -> None:
+    intake = client.post(
+        "/api/webhooks/intake",
+        json={
+            "channel": "whatsapp",
+            "sender": "Karthik",
+            "subject": "Bakery Ordering Site",
+            "body": "Website bega beku with online payments, user login, and Home, Menu, Contact pages.",
+            "auto_create_share_link": True,
+        },
+    )
+    assert intake.status_code == 200
+    idata = intake.json()
+    assert idata["ok"] is True
+    assert idata["share"]["token"]
+
+    listed = client.get("/api/webhooks/intake")
+    assert listed.status_code == 200
+    assert any(ev["id"] == idata["event_id"] for ev in listed.json()["events"])
+
+    analysis_dict = idata["analysis"]
+    for target in ("jira", "linear", "notion"):
+        exp = client.post(
+            "/api/integrations/export",
+            json={"analysis": analysis_dict, "target": target, "workspace_key": "SV"},
+        )
+        assert exp.status_code == 200
+        ej = exp.json()
+        assert ej["target"] == target
+        assert ej["issue_count"] >= 1
+        assert "payload" in ej
+        if target == "jira":
+            assert "Issue Type,Summary,Priority" in ej["csv"]
+
+    # SSRF guard must reject localhost / http URLs
+    ssrf_http = client.post(
+        "/api/integrations/push",
+        json={
+            "analysis": analysis_dict,
+            "target": "jira",
+            "workspace_key": "SV",
+            "webhook_url": "http://127.0.0.1:9999/hook",
+        },
+    )
+    assert ssrf_http.status_code == 400
+    ssrf_https_local = client.post(
+        "/api/integrations/push",
+        json={
+            "analysis": analysis_dict,
+            "target": "linear",
+            "workspace_key": "SV",
+            "webhook_url": "https://127.0.0.1/hook",
+        },
+    )
+    assert ssrf_https_local.status_code == 400
+
+

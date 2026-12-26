@@ -340,4 +340,44 @@ SAMPLE_REQUESTS: list[dict[str, str]] = [
             "Keep it desktop-only on mobile app."
         ),
     },
+    {
+        "id": "kanglish-bakery-dm",
+        "title": "Bengaluru Bakery · Kannada-English",
+        "tag": "Kanglish NLP",
+        "text": (
+            "Namaskara team, website bega beku for our bakery shop. Channagide modern look irbeku. "
+            "Payment option kuda haakbeku and login add maadbeku. "
+            "Budget innu fix aagilla, ella features irbeku. Content naavu kodthini."
+        ),
+    },
+    {
+        "id": "tanglish-store-dm",
+        "title": "Chennai Store · Tamil-English",
+        "tag": "Tanglish NLP",
+        "text": (
+            "Bro website seekiram venum for our clothing store. Nalla modern look irukkanum. "
+            "Payment option add pannanum and login venum. "
+            "Budget innum fix pannala, ella features irukkanum. Photos apram anuppuren."
+        ),
+    },
+    {
+        "id": "tenglish-clinic-dm",
+        "title": "Hyderabad Clinic · Telugu-English",
+        "tag": "Tenglish NLP",
+        "text": (
+            "Hi sir, website twaraga kavali for our clinic booking. Manchi modern look undali. "
+            "Payment option add cheyali and admin panel kavali. "
+            "Budget inka fix avvaledu, anni features undali. Content memu isthamu."
+        ),
+    },
+    {
+        "id": "minglish-cafe-dm",
+        "title": "Pune Cafe · Marathi-English",
+        "tag": "Minglish NLP",
+        "text": (
+            "Hi, website lavkar pahije for our cafe orders. Changla modern look hava. "
+            "Payment option add karaycha aahe and login pahije. "
+            "Budget ajun fix nahiye, sagale features have. Content amhi deu."
+        ),
+    },
 ]

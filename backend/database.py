@@ -83,6 +83,29 @@ def _ensure_sqlite() -> sqlite3.Connection:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS shared_briefs (
+            token TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at_utc TEXT NOT NULL,
+            updated_at_utc TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS intake_events (
+            id TEXT PRIMARY KEY,
+            channel TEXT NOT NULL,
+            sender TEXT NOT NULL,
+            clarity_score INTEGER NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at_utc TEXT NOT NULL
+        )
+        """
+    )
     conn.commit()
     return conn
 
@@ -146,6 +169,8 @@ def init_database() -> bool:
         db.sessions.create_index([("expires_at", ASCENDING)], expireAfterSeconds=0)
         db.briefs.create_index([("user_id", ASCENDING), ("created_at_utc", DESCENDING)])
         db.audit_logs.create_index([("created_at_utc", DESCENDING)])
+        db.shared_briefs.create_index([("token", ASCENDING)], unique=True)
+        db.intake_events.create_index([("created_at_utc", DESCENDING)])
         _mongo_ready = True
         return True
     except PyMongoError:
@@ -336,3 +361,138 @@ def delete_user_brief(user_id: str, brief_id: str) -> bool:
     deleted = cur.rowcount > 0
     conn.close()
     return deleted
+
+
+# ---------------- Shareable Client Clarification & Sign-Off Links ----------------
+
+def create_shared_brief(token: str, doc: dict[str, Any]) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    record = {
+        **doc,
+        "token": token,
+        "created_at_utc": now.isoformat(),
+        "updated_at_utc": now.isoformat(),
+    }
+    if is_mongo_live():
+        db = get_db()
+        if db is not None:
+            try:
+                db.shared_briefs.update_one(
+                    {"token": token},
+                    {"$set": {**record, "updated_dt": now}},
+                    upsert=True,
+                )
+                record["storage"] = "mongodb_atlas"
+                return record
+            except PyMongoError:
+                pass
+
+    conn = _ensure_sqlite()
+    conn.execute(
+        """
+        INSERT INTO shared_briefs (token, status, payload_json, created_at_utc, updated_at_utc)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(token) DO UPDATE SET
+            status=excluded.status,
+            payload_json=excluded.payload_json,
+            updated_at_utc=excluded.updated_at_utc
+        """,
+        (token, str(record.get("status", "awaiting_client")), json.dumps(record), now.isoformat(), now.isoformat()),
+    )
+    conn.commit()
+    conn.close()
+    record["storage"] = "sqlite_fallback"
+    return record
+
+
+def get_shared_brief(token: str) -> dict[str, Any] | None:
+    if is_mongo_live():
+        db = get_db()
+        if db is not None:
+            try:
+                doc = db.shared_briefs.find_one({"token": token}, {"_id": 0, "updated_dt": 0})
+                if doc:
+                    doc["storage"] = "mongodb_atlas"
+                    return doc
+            except PyMongoError:
+                pass
+
+    conn = _ensure_sqlite()
+    row = conn.execute(
+        "SELECT payload_json FROM shared_briefs WHERE token = ?",
+        (token,),
+    ).fetchone()
+    conn.close()
+    if not row:
+        return None
+    data = json.loads(row["payload_json"])
+    data["storage"] = "sqlite_fallback"
+    return data
+
+
+def update_shared_brief(token: str, doc: dict[str, Any]) -> dict[str, Any]:
+    return create_shared_brief(token, doc)
+
+
+# ---------------- Direct Intake Webhook Events ----------------
+
+def save_intake_event(event: dict[str, Any]) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    event_id = str(event.get("id") or f"in-{uuid.uuid4().hex[:8]}")
+    record = {
+        **event,
+        "id": event_id,
+        "created_at_utc": now.isoformat(),
+    }
+    if is_mongo_live():
+        db = get_db()
+        if db is not None:
+            try:
+                db.intake_events.insert_one({**record, "created_dt": now})
+                record["storage"] = "mongodb_atlas"
+                return record
+            except PyMongoError:
+                pass
+
+    conn = _ensure_sqlite()
+    conn.execute(
+        """
+        INSERT INTO intake_events (id, channel, sender, clarity_score, payload_json, created_at_utc)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            event_id,
+            str(record.get("channel", "webhook")),
+            str(record.get("sender", "Client")),
+            int(record.get("clarity_score", 0)),
+            json.dumps(record),
+            now.isoformat(),
+        ),
+    )
+    conn.commit()
+    conn.close()
+    record["storage"] = "sqlite_fallback"
+    return record
+
+
+def list_intake_events(limit: int = 25) -> list[dict[str, Any]]:
+    if is_mongo_live():
+        db = get_db()
+        if db is not None:
+            try:
+                docs = (
+                    db.intake_events.find({}, {"_id": 0, "created_dt": 0})
+                    .sort("created_at_utc", DESCENDING)
+                    .limit(limit)
+                )
+                return [{**d, "storage": "mongodb_atlas"} for d in docs]
+            except PyMongoError:
+                pass
+
+    conn = _ensure_sqlite()
+    rows = conn.execute(
+        "SELECT payload_json FROM intake_events ORDER BY created_at_utc DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    conn.close()
+    return [{**json.loads(r["payload_json"]), "storage": "sqlite_fallback"} for r in rows]

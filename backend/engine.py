@@ -12,7 +12,7 @@ import uuid
 from typing import Any
 
 from backend.domains import DOMAIN_PROFILES, detect_project_domain
-from backend.hinglish import detect_hinglish_expressions
+from backend.regional_nlp import detect_all_code_mixed_expressions
 from backend.intelligence import (
     _match_question_answer,
     analyze_scope_complexity,
@@ -585,7 +585,7 @@ def _analyze_uncached(
     confirmed_dates: list[str] = []
     for pat in DATE_PATTERNS:
         for m in pat.finditer(processed_request):
-            phrase = m.group(0).strip()
+            phrase = m.group(0).strip().rstrip(",.;:")
             if phrase.lower() not in seen_quotes_lower:
                 seen_quotes_lower.add(phrase.lower())
                 confirmed_dates.append(phrase)
@@ -601,7 +601,7 @@ def _analyze_uncached(
     confirmed_constraints: list[str] = []
     for pat, label in CONSTRAINT_PATTERNS:
         for m in pat.finditer(processed_request):
-            phrase = m.group(0).strip()
+            phrase = m.group(0).strip().rstrip(",.;:")
             if phrase.lower() not in seen_quotes_lower:
                 seen_quotes_lower.add(phrase.lower())
                 confirmed_constraints.append(phrase)
@@ -665,8 +665,8 @@ def _analyze_uncached(
                     )
                 )
 
-    # 6.5 Hinglish & Code-Mixed Language Intelligence (preserves original verbatim quotes!)
-    hinglish_pairs = detect_hinglish_expressions(processed_request)
+    # 6.5 Hinglish & Expanded Regional Code-Mixed NLP (Kanglish, Tanglish, Tenglish, Minglish)
+    hinglish_pairs = detect_all_code_mixed_expressions(processed_request)
     hinglish_matches: list[HinglishMatch] = [hm for hm, _ in hinglish_pairs]
     for hm, h_rule in hinglish_pairs:
         if h_rule.status == "confirmed":
@@ -684,11 +684,23 @@ def _analyze_uncached(
                             axis="features",
                         )
                     )
+                elif h_rule.axis == "ownership":
+                    confirmed_ownership.append(hm.original_quote)
+                    checklist_items.append(
+                        ChecklistItem(
+                            id=f"chk-{len(checklist_items) + 1}",
+                            title=f"Confirm asset handoff ({hm.original_quote})",
+                            status="confirmed",
+                            checked=False,
+                            citation=hm.original_quote,
+                            axis="ownership",
+                        )
+                    )
                 add_verified_point(
                     axis=h_rule.axis,
                     status="confirmed",
-                    title=f"Code-mixed requirement: {h_rule.extracted_title}",
-                    detail=f'Hinglish phrase normalized to "{h_rule.normalized_meaning}" while preserving original quote.',
+                    title=f"{hm.language} requirement: {h_rule.extracted_title}",
+                    detail=f'{hm.language} phrase normalized to "{h_rule.normalized_meaning}" while preserving original quote.',
                     candidate_quote=hm.original_quote,
                     force_match_type="HINGLISH_MATCH",
                     normalized_meaning=h_rule.normalized_meaning,
@@ -697,7 +709,7 @@ def _analyze_uncached(
             added = add_verified_point(
                 axis=h_rule.axis,
                 status="unclear",
-                title=f'Code-mixed vague phrase: "{hm.original_quote}"',
+                title=f'{hm.language} vague phrase: "{hm.original_quote}"',
                 detail=f'Normalized meaning: "{h_rule.normalized_meaning}". Needs explicit English specification.',
                 candidate_quote=hm.original_quote,
                 vague_term=hm.original_quote,

@@ -141,6 +141,7 @@ class HinglishMatch(BaseModel):
     normalized_meaning: str
     category: Literal["urgency", "aesthetic", "feature", "constraint", "scope_hedge"]
     english_question: str
+    language: str = "Hinglish"
 
 
 class DomainAssessment(BaseModel):
@@ -390,3 +391,44 @@ class UserLoginInput(BaseModel):
 
 class SaveBriefInput(BaseModel):
     payload: dict[str, Any]
+
+
+# --- Round 3 Committed Improvements Schemas ---
+
+class ShareCreateRequest(BaseModel):
+    analysis: AnalyzeResponse
+    client_name: str = Field(default="Client", max_length=100)
+    project_title: str = Field(default="", max_length=140)
+    builder_note: str = Field(default="", max_length=1000)
+
+
+class ShareRespondRequest(BaseModel):
+    responder_name: str = Field(..., min_length=1, max_length=100)
+    answer_text: str = Field(default="", max_length=12000)
+    question_answers: dict[str, str] = Field(default_factory=dict)
+    contradiction_resolutions: dict[str, str] = Field(default_factory=dict)
+    approve_sign_off: bool = False
+    sign_off_note: str = Field(default="", max_length=600)
+
+
+class WebhookIntakeRequest(BaseModel):
+    channel: Literal["whatsapp", "email", "slack", "webhook"] = "webhook"
+    sender: str = Field(default="Client", max_length=120)
+    subject: str = Field(default="", max_length=200)
+    body: str = Field(..., min_length=3, max_length=25000)
+    scrub_pii: bool = False
+    domain_override: DomainIdType | None = None
+    auto_create_share_link: bool = True
+
+
+class IntegrationExportRequest(BaseModel):
+    analysis: AnalyzeResponse
+    target: Literal["jira", "linear", "notion"] = "jira"
+    workspace_key: str = Field(default="BR", max_length=80)
+
+
+class IntegrationPushRequest(BaseModel):
+    analysis: AnalyzeResponse
+    target: Literal["jira", "linear", "notion"] = "jira"
+    workspace_key: str = Field(default="BR", max_length=80)
+    webhook_url: str = Field(..., min_length=10, max_length=500)

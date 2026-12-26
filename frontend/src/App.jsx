@@ -10,15 +10,19 @@ import DraftLedgerView from './components/DraftLedgerView'
 import ContradictionsAndRadarView from './components/ContradictionsAndRadarView'
 import TraceabilityAndVersionsView from './components/TraceabilityAndVersionsView'
 import HandoverView from './components/HandoverView'
+import IntegrationsHubView from './components/IntegrationsHubView'
+import ShareClientView from './components/ShareClientView'
 
 // Lazy-load Three.js / @react-three/fiber so landing & studio load instantaneously
-const ArchitectureLabView = lazy(() => import('./components/ArchitectureLabView'))
+const loadLabChunk = () => import('./components/ArchitectureLabView')
+const ArchitectureLabView = lazy(loadLabChunk)
 
 const NAV_ITEMS = [
   { id: 'studio', icon: '◈', label: 'BriefReady Studio', group: 'CORE WORKFLOW', tag: 'LIVE' },
   { id: 'radar', icon: '⌖', label: 'Conflicts & Radar', group: 'INTELLIGENCE', tag: 'RADAR' },
   { id: 'trace', icon: '⊞', label: 'Traceability & Diff', group: 'INTELLIGENCE' },
   { id: 'xai', icon: '⬡', label: 'Readiness & XAI', group: 'INTELLIGENCE', tag: '9-AXIS' },
+  { id: 'integrations', icon: '⇄', label: 'Intake & Sprint Sync', group: 'DELIVERY', tag: 'NEW' },
   { id: 'handover', icon: '▤', label: 'Developer Handover', group: 'DELIVERY', tag: 'PDF/MD' },
   { id: 'lab', icon: '❖', label: '3D Verifier & Orbit', group: 'VISUALIZATION', tag: '3D' },
   { id: 'ledger', icon: '◷', label: 'Draft Ledger', group: 'DELIVERY' },
@@ -51,6 +55,13 @@ function readStoredUser() {
 }
 
 export default function App() {
+  const [shareToken, setShareToken] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('share') || ''
+    } catch {
+      return ''
+    }
+  })
   const [screen, setScreen] = useState('landing') // 'landing' | 'auth' | 'workspace'
   const [authMode, setAuthMode] = useState('login')
   const [page, setPage] = useState('studio')
@@ -87,6 +98,11 @@ export default function App() {
   }
 
   useEffect(() => {
+    // Preload 3D Lab chunk quietly on idle so switching to 3D tab feels instant
+    const timer = window.setTimeout(() => {
+      loadLabChunk().catch(() => {})
+    }, 1800)
+
     fetch(`${API_BASE}/api/health`)
       .then(r => (r.ok ? r.json() : null))
       .then(data => {
@@ -98,6 +114,10 @@ export default function App() {
       })
       .catch(() => {})
 
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  useEffect(() => {
     const token = readToken()
     if (!token) return
     fetch(`${API_BASE}/api/auth/me`, {
@@ -357,6 +377,24 @@ export default function App() {
     setHistory(readLedger())
   }
 
+  if (shareToken) {
+    return (
+      <ShareClientView
+        token={shareToken}
+        onExitToStudio={() => {
+          setShareToken('')
+          try {
+            window.history.replaceState({}, '', window.location.pathname)
+          } catch {
+            // ignore
+          }
+          setScreen('workspace')
+          setPage('studio')
+        }}
+      />
+    )
+  }
+
   if (screen === 'auth') {
     return (
       <AuthView
@@ -402,7 +440,7 @@ export default function App() {
     )
   }
 
-  const stageMap = { studio: 0, radar: 1, trace: 2, lab: 2, xai: 3, handover: 4, ledger: 4 }
+  const stageMap = { studio: 0, radar: 1, trace: 2, integrations: 3, lab: 2, xai: 3, handover: 4, ledger: 4 }
   const mongoLive = dbInfo?.mode === 'mongodb_atlas' && dbInfo?.connected
 
   return (
@@ -585,6 +623,25 @@ export default function App() {
               onJumpToQuote={pid => {
                 if (pid) setFocusedPointId(pid)
                 setPage('studio')
+              }}
+              onBack={() => setPage('studio')}
+            />
+          )}
+
+          {page === 'integrations' && (
+            <IntegrationsHubView
+              analysis={analysis}
+              onLoadAnalysisToStudio={(item, switchPage) => {
+                if (!item) return
+                setRawInput(item.original_request || rawInput)
+                setAnalysis(item)
+                if (switchPage) setPage('studio')
+              }}
+              onTestSampleInStudio={txt => {
+                setRawInput(txt)
+                setDomainOverride('')
+                setPage('studio')
+                runAnalysis(txt, scrubPii, '')
               }}
               onBack={() => setPage('studio')}
             />
