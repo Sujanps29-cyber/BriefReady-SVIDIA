@@ -3,6 +3,7 @@ import './App.css'
 import { API_BASE, SAMPLE_REQUESTS, analyzeClientFallback, recomputeDynamicReadiness } from './data/samplesAndLexicon'
 import LandingView from './components/LandingView'
 import AuthView from './components/AuthView'
+import { AUTH_GALLERY_URLS } from './components/FloatingAuthPhotosBackdrop'
 import WorkspaceBackdrop from './components/WorkspaceBackdrop'
 import WorkspaceView from './components/WorkspaceView'
 import ProvenanceExplainerView from './components/ProvenanceExplainerView'
@@ -98,10 +99,15 @@ export default function App() {
   }
 
   useEffect(() => {
-    // Preload 3D Lab chunk quietly on idle so switching to 3D tab feels instant
+    // Preload 3D Lab chunk & Sign-In WebP gallery quietly on idle for instant navigation
     const timer = window.setTimeout(() => {
       loadLabChunk().catch(() => {})
-    }, 1800)
+      AUTH_GALLERY_URLS.forEach(url => {
+        const img = new Image()
+        img.decoding = 'async'
+        img.src = url
+      })
+    }, 1200)
 
     fetch(`${API_BASE}/api/health`)
       .then(r => (r.ok ? r.json() : null))

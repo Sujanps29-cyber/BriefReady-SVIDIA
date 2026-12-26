@@ -558,5 +558,10 @@ if FRONTEND_DIST.exists() and (FRONTEND_DIST / "index.html").exists():
     def serve_spa(full_path: str) -> FileResponse:
         candidate = FRONTEND_DIST / full_path
         if full_path and candidate.exists() and candidate.is_file():
-            return FileResponse(candidate)
+            headers = (
+                {"Cache-Control": "public, max-age=604800, immutable"}
+                if full_path.startswith("auth-gallery/")
+                else None
+            )
+            return FileResponse(candidate, headers=headers)
         return FileResponse(FRONTEND_DIST / "index.html")

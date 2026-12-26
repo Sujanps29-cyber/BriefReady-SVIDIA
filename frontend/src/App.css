@@ -2537,23 +2537,23 @@ button {
   height: 100%;
   object-fit: cover;
   object-position: center;
-  filter: brightness(1.04) contrast(1.06);
 }
 
 .auth-float-vignette {
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle at 50% 50%, rgba(5, 6, 10, 0.18) 0%, rgba(4, 5, 9, 0.56) 100%);
+  background: radial-gradient(circle at 50% 50%, rgba(5, 6, 10, 0.14) 0%, rgba(4, 5, 9, 0.48) 100%);
 }
 
 .auth-float-card-wrap {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 248px;
-  height: 158px;
+  width: 272px;
+  height: 170px;
   will-change: transform, opacity;
   transform-style: preserve-3d;
+  backface-visibility: hidden;
 }
 
 .auth-float-card {
@@ -2561,16 +2561,17 @@ button {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  border-radius: 15px;
-  border: 1.5px solid rgba(255, 255, 255, 0.42);
+  border-radius: 14px;
+  border: 1.5px solid rgba(255, 255, 255, 0.48);
   background: #0c0e15;
-  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.12);
+  backface-visibility: hidden;
+  box-shadow: 0 22px 50px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
 
-.auth-float-card.accent-gold { border-color: rgba(212, 168, 83, 0.65); box-shadow: 0 24px 56px rgba(0, 0, 0, 0.72), 0 0 22px rgba(212, 168, 83, 0.22); }
-.auth-float-card.accent-emerald { border-color: rgba(16, 185, 129, 0.62); box-shadow: 0 24px 56px rgba(0, 0, 0, 0.72), 0 0 22px rgba(16, 185, 129, 0.2); }
-.auth-float-card.accent-ice { border-color: rgba(56, 189, 248, 0.62); box-shadow: 0 24px 56px rgba(0, 0, 0, 0.72), 0 0 22px rgba(56, 189, 248, 0.2); }
-.auth-float-card.accent-crimson { border-color: rgba(248, 113, 113, 0.58); box-shadow: 0 24px 56px rgba(0, 0, 0, 0.72), 0 0 20px rgba(248, 113, 113, 0.18); }
+.auth-float-card.accent-gold { border-color: rgba(212, 168, 83, 0.78); box-shadow: 0 22px 50px rgba(0, 0, 0, 0.75), 0 0 24px rgba(212, 168, 83, 0.25); }
+.auth-float-card.accent-emerald { border-color: rgba(16, 185, 129, 0.76); box-shadow: 0 22px 50px rgba(0, 0, 0, 0.75), 0 0 24px rgba(16, 185, 129, 0.22); }
+.auth-float-card.accent-ice { border-color: rgba(56, 189, 248, 0.76); box-shadow: 0 22px 50px rgba(0, 0, 0, 0.75), 0 0 24px rgba(56, 189, 248, 0.22); }
+.auth-float-card.accent-crimson { border-color: rgba(248, 113, 113, 0.72); box-shadow: 0 22px 50px rgba(0, 0, 0, 0.75), 0 0 22px rgba(248, 113, 113, 0.2); }
 
 .auth-float-card img {
   width: 100%;
@@ -2578,7 +2579,7 @@ button {
   object-fit: cover;
   object-position: center;
   display: block;
-  filter: brightness(1.08) contrast(1.05);
+  backface-visibility: hidden;
 }
 
 .auth-float-caption {
