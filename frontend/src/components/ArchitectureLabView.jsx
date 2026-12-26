@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import VerifierCoreScene from './VerifierCoreScene'
+import { SAMPLE_REQUESTS } from '../data/samplesAndLexicon'
 
 const STAGE_DETAILS = {
   inputs: {
@@ -45,13 +46,17 @@ const STAGE_DETAILS = {
   },
 }
 
-export default function ArchitectureLabView({ analysis, lexiconCount, onBackStudio }) {
+export default function ArchitectureLabView({ analysis, lexiconCount, onLoadSample, onBackStudio }) {
   const sceneRef = useRef(null)
   const [selectedStage, setSelectedStage] = useState('verifier')
   const [sceneMode, setSceneMode] = useState('pipeline') // 'pipeline' | 'constellation'
   const [selectedDepNode, setSelectedDepNode] = useState(null)
+  const [autoRotate, setAutoRotate] = useState(true)
   const info = STAGE_DETAILS[selectedStage] || STAGE_DETAILS.verifier
   const auditRows = (analysis?.verifier_audit || []).slice(0, 6)
+  const depItems = analysis?.dependency_radar?.items || []
+  const fintechSample = SAMPLE_REQUESTS.find(s => s.id === 'contradictory-saas-request')
+  const kannadaSample = SAMPLE_REQUESTS.find(s => s.id === 'kanglish-bakery-dm')
 
   return (
     <motion.div
@@ -85,8 +90,17 @@ export default function ArchitectureLabView({ analysis, lexiconCount, onBackStud
             className={`btn btn-sm ${sceneMode === 'constellation' ? 'btn-primary' : 'btn-secondary'}`}
             onClick={() => setSceneMode('constellation')}
           >
-            3D Dependency Orbit ({analysis?.dependency_radar?.items?.length ?? 0})
+            3D Dependency Orbit ({depItems.length > 0 ? `${depItems.length} Chains` : '6 Axes'})
           </button>
+          {sceneMode === 'constellation' && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setAutoRotate(v => !v)}
+            >
+              {autoRotate ? 'Pause Orbit' : 'Auto-Orbit'}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -110,8 +124,9 @@ export default function ArchitectureLabView({ analysis, lexiconCount, onBackStud
           sceneMode={sceneMode}
           selectedDepNode={selectedDepNode}
           onSelectDepNode={setSelectedDepNode}
+          autoRotate={autoRotate}
         />
-        {sceneMode === 'pipeline' && (
+        {sceneMode === 'pipeline' ? (
           <div className="lab-stage-pills">
             {Object.keys(STAGE_DETAILS).map(key => (
               <button
@@ -124,31 +139,142 @@ export default function ArchitectureLabView({ analysis, lexiconCount, onBackStud
               </button>
             ))}
           </div>
+        ) : (
+          <div className="lab-stage-pills">
+            {onLoadSample && fintechSample && (
+              <button
+                type="button"
+                className="stage-pill active"
+                onClick={() => onLoadSample(fintechSample.text)}
+              >
+                ✦ Load FinTech Brief (12+ Deps)
+              </button>
+            )}
+            {onLoadSample && kannadaSample && (
+              <button
+                type="button"
+                className="stage-pill"
+                onClick={() => onLoadSample(kannadaSample.text)}
+              >
+                ✦ Load Kannada-English Brief
+              </button>
+            )}
+          </div>
         )}
-        <div className="lab-canvas-hint">Drag to rotate · Scroll to zoom · Click nodes</div>
+        <div className="lab-canvas-hint">Drag 360° to orbit · Scroll to zoom · Click glowing nodes</div>
       </div>
 
       {/* BELOW 3D: WIDE DETERMINISTIC VERIFICATION GATE INSPECTOR & TABLE */}
       <section className="glass-card lab-below-panel">
         {sceneMode === 'constellation' ? (
-          <div className="lab-inspector-wide-head">
-            <div>
-              <span className="card-tag gold-tag">
-                {selectedDepNode ? selectedDepNode.kind.toUpperCase() : '3D DEPENDENCY CONSTELLATION'}
-              </span>
-              <h3>{selectedDepNode ? selectedDepNode.label : 'Click Any Orbital Feature or Dependency Node'}</h3>
-              <p>
-                {selectedDepNode
-                  ? selectedDepNode.detail
-                  : 'Center gold core represents the active Domain Rubric. Blue spheres are verified features requested by the client; crimson octahedrons are mandatory infrastructure dependencies hidden inside those features.'}
-              </p>
-              {selectedDepNode?.quote && (
-                <div className="quote-cite-bar" style={{ marginTop: 8 }}>
-                  <span>Source Quote: “{selectedDepNode.quote}”</span>
-                </div>
+          <>
+            <div className="lab-inspector-wide-head">
+              <div>
+                <span className="card-tag gold-tag">
+                  {selectedDepNode
+                    ? selectedDepNode.kind.toUpperCase()
+                    : depItems.length > 0
+                      ? 'LIVE 3D FEATURE → INFRASTRUCTURE CONSTELLATION'
+                      : 'LIVE 3D 6-AXIS SCOPE CLARITY ORBIT'}
+                </span>
+                <h3>
+                  {selectedDepNode
+                    ? selectedDepNode.label
+                    : depItems.length > 0
+                      ? `${depItems.length} Feature Chains · ${analysis?.dependency_radar?.total_mandatory ?? 0} Mandatory Dependencies`
+                      : '6-Axis Live Scope Status (Load FinTech Brief for Full Dependency Galaxy)'}
+                </h3>
+                <p>
+                  {selectedDepNode
+                    ? selectedDepNode.detail
+                    : depItems.length > 0
+                      ? 'Gold astrolabe core = active Domain Rubric. Blue ringed spheres = client-requested features. Crimson octahedrons = mandatory hidden infrastructure. Emerald dodecahedrons = optional v1 recommendations. Click any node to inspect evidence.'
+                      : 'Because your current brief is simple, this 3D astrolabe orbits all 6 live Scope Clarity Axes (Emerald = Confirmed, Gold = Unclear, Crimson = Missing). Click "Load FinTech Brief (12+ Deps)" above to see a full multi-tier Feature → Infrastructure constellation.'}
+                </p>
+                {selectedDepNode?.quote && (
+                  <div className="quote-cite-bar" style={{ marginTop: 8 }}>
+                    <span>Source Evidence: “{selectedDepNode.quote}”</span>
+                  </div>
+                )}
+              </div>
+              <div className="lab-telemetry-inline">
+                <div><small>Readiness</small><strong>{analysis?.readiness_report?.overall_score ?? analysis?.clarity_score ?? 0}%</strong></div>
+                <div><small>Feature Chains</small><strong>{depItems.length}</strong></div>
+                <div><small>Mandatory Deps</small><strong>{analysis?.dependency_radar?.total_mandatory ?? 0}</strong></div>
+                <div><small>Optional Add-ons</small><strong>{analysis?.dependency_radar?.total_optional ?? 0}</strong></div>
+              </div>
+            </div>
+
+            <div className="trace-table-scroll" style={{ marginTop: 14 }}>
+              {depItems.length > 0 ? (
+                <table className="trace-table">
+                  <thead>
+                    <tr>
+                      <th>Feature Node</th>
+                      <th>Verbatim Quote</th>
+                      <th>Mandatory Infrastructure</th>
+                      <th>Optional Recommendations</th>
+                      <th>Missing Client Decision</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {depItems.map(item => (
+                      <tr
+                        key={item.id}
+                        style={{ cursor: 'pointer' }}
+                        onClick={() =>
+                          setSelectedDepNode({
+                            label: item.feature,
+                            kind: 'Feature Node',
+                            quote: item.source_quote,
+                            detail: `Mandatory: ${item.mandatory_dependencies.join(', ')} | Missing: ${item.missing_decisions.join('; ')}`,
+                          })
+                        }
+                      >
+                        <td><strong>{item.feature}</strong></td>
+                        <td><code>“{item.source_quote}”</code></td>
+                        <td style={{ color: '#fda4af' }}>{item.mandatory_dependencies.join(', ')}</td>
+                        <td style={{ color: '#6ee7b7' }}>{item.optional_recommendations.join(', ')}</td>
+                        <td style={{ color: 'var(--text-secondary)' }}>{item.missing_decisions.join('; ')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <table className="trace-table">
+                  <thead>
+                    <tr>
+                      <th>Scope Axis</th>
+                      <th>Status</th>
+                      <th>Score</th>
+                      <th>Verified Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(analysis?.axis_breakdown || []).map(ax => (
+                      <tr
+                        key={ax.axis}
+                        style={{ cursor: 'pointer' }}
+                        onClick={() =>
+                          setSelectedDepNode({
+                            label: `${ax.label} (${ax.score}/${ax.max_score} pts)`,
+                            kind: `Scope Axis · ${ax.status.toUpperCase()}`,
+                            quote: null,
+                            detail: ax.reason,
+                          })
+                        }
+                      >
+                        <td><strong>{ax.label}</strong></td>
+                        <td><span className={`status-badge ${ax.status}`}>{ax.status.toUpperCase()}</span></td>
+                        <td><code>{ax.score} / {ax.max_score}</code></td>
+                        <td style={{ color: 'var(--text-secondary)' }}>{ax.reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               )}
             </div>
-          </div>
+          </>
         ) : (
           <>
             <div className="lab-inspector-wide-head">

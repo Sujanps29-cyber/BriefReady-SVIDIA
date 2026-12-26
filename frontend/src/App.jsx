@@ -665,6 +665,11 @@ export default function App() {
               <ArchitectureLabView
                 analysis={analysis}
                 lexiconCount={lexiconCount}
+                onLoadSample={txt => {
+                  setRawInput(txt)
+                  setDomainOverride('')
+                  runAnalysis(txt, scrubPii, '')
+                }}
                 onBackStudio={() => setPage('studio')}
               />
             </Suspense>
