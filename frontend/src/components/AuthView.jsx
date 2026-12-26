@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
 import { API_BASE } from '../data/samplesAndLexicon'
-import ParticleFieldBackdrop from './ParticleFieldBackdrop'
+import FloatingAuthPhotosBackdrop from './FloatingAuthPhotosBackdrop'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -68,7 +68,7 @@ export default function AuthView({
 
   return (
     <div className="auth-shell">
-      <ParticleFieldBackdrop intensity={0.82} fixedStage={4} />
+      <FloatingAuthPhotosBackdrop />
 
       <header className="auth-topbar">
         <button type="button" className="brand" onClick={onBackLanding}>
