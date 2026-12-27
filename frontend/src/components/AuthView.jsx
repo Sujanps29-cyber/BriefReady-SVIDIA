@@ -4,6 +4,8 @@ import { API_BASE } from '../data/samplesAndLexicon'
 import FloatingAuthPhotosBackdrop from './FloatingAuthPhotosBackdrop'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const DEMO_EMAIL = 'demo@briefready.app'
+const DEMO_PASSWORD = 'Demo@2026'
 
 export default function AuthView({
   initialMode = 'login',
@@ -133,6 +135,29 @@ export default function AuthView({
           </div>
 
           {error && <div className="error-banner">{error}</div>}
+
+          {mode === 'login' && (
+            <div className="demo-creds-box" aria-label="Demo Account Credentials">
+              <div>
+                <small>JUDGE DEMO ACCOUNT (OPTIONAL — GUEST MODE ALSO OPEN)</small>
+                <div className="demo-creds-lines">
+                  <span>Email: <code>{DEMO_EMAIL}</code></span>
+                  <span>Password: <code>{DEMO_PASSWORD}</code></span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setEmail(DEMO_EMAIL)
+                  setPassword(DEMO_PASSWORD)
+                  setError('')
+                }}
+              >
+                Fill Demo
+              </button>
+            </div>
+          )}
 
           <form className="auth-form" onSubmit={handleSubmit}>
             {mode === 'register' && (

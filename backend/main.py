@@ -7,11 +7,13 @@ import secrets
 
 from fastapi import FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.auth import (
     authenticate_user,
+    ensure_demo_account,
     get_session_user,
     register_user,
     revoke_session,
@@ -59,6 +61,7 @@ from backend.schemas import (
 
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 init_database()
+ensure_demo_account()
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
@@ -69,9 +72,10 @@ app = FastAPI(
         "Evidence-grounded client brief & ambiguity intelligence backend with "
         "MongoDB Atlas persistence, PBKDF2 auth sessions, and Two-Pass Verification Gate."
     ),
-    version="2.1.0",
+    version="3.0.0",
 )
 
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -79,6 +83,17 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def add_static_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith("/assets/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+    elif path.startswith("/auth-gallery/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=604800, immutable")
+    return response
 
 
 def _extract_bearer(authorization: str | None) -> str | None:
@@ -230,11 +245,21 @@ def analyze_endpoint(
 
 @app.post("/api/analyze/follow-up", response_model=AnalyzeResponse)
 def follow_up_endpoint(payload: FollowUpRequest) -> AnalyzeResponse:
+    if len(payload.client_reply.strip()) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please enter at least 2 non-whitespace characters for the client reply.",
+        )
     return analyze_follow_up_turn(payload)
 
 
 @app.post("/api/analyze/compare", response_model=AnalyzeResponse)
 def compare_scope_endpoint(payload: ScopeCompareRequest) -> AnalyzeResponse:
+    if len(payload.revised_request.strip()) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please enter at least 3 non-whitespace characters for the revised request.",
+        )
     return compare_brief_revisions(payload)
 
 
@@ -373,20 +398,30 @@ def respond_shared_brief(token: str, payload: ShareRespondRequest) -> dict[str, 
                     )
 
     if payload.approve_sign_off:
-        doc["status"] = "signed_off"
-        doc["sign_off"] = {
-            "approved_by": payload.responder_name.strip(),
-            "approved_at_utc": now_iso,
-            "note": payload.sign_off_note.strip() or "Approved deliverables scope and verified brief.",
-        }
-        doc.setdefault("audit_trail", []).append(
-            {
-                "timestamp": now_iso,
-                "actor": payload.responder_name.strip(),
-                "action": "Signed Off Brief",
-                "detail": doc["sign_off"]["note"],
-            }
+        sign_note = payload.sign_off_note.strip() or "Approved deliverables scope and verified brief."
+        prev_sign = doc.get("sign_off") or {}
+        is_duplicate_sign = (
+            doc.get("status") == "signed_off"
+            and prev_sign.get("approved_by") == payload.responder_name.strip()
+            and prev_sign.get("note") == sign_note
+            and not combined_reply
+            and not payload.contradiction_resolutions
         )
+        if not is_duplicate_sign:
+            doc["status"] = "signed_off"
+            doc["sign_off"] = {
+                "approved_by": payload.responder_name.strip(),
+                "approved_at_utc": now_iso,
+                "note": sign_note,
+            }
+            doc.setdefault("audit_trail", []).append(
+                {
+                    "timestamp": now_iso,
+                    "actor": payload.responder_name.strip(),
+                    "action": "Signed Off Brief",
+                    "detail": sign_note,
+                }
+            )
     elif combined_reply or payload.contradiction_resolutions:
         if doc.get("status") != "signed_off":
             doc["status"] = "client_replied"
@@ -550,18 +585,25 @@ def remove_saved_brief(
 
 
 if FRONTEND_DIST.exists() and (FRONTEND_DIST / "index.html").exists():
-    assets_dir = FRONTEND_DIST / "assets"
+    DIST_ROOT = FRONTEND_DIST.resolve()
+    assets_dir = DIST_ROOT / "assets"
     if assets_dir.exists():
         app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
     @app.get("/{full_path:path}")
     def serve_spa(full_path: str) -> FileResponse:
-        candidate = FRONTEND_DIST / full_path
-        if full_path and candidate.exists() and candidate.is_file():
-            headers = (
-                {"Cache-Control": "public, max-age=604800, immutable"}
-                if full_path.startswith("auth-gallery/")
-                else None
-            )
-            return FileResponse(candidate, headers=headers)
-        return FileResponse(FRONTEND_DIST / "index.html")
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API endpoint not found.")
+        if full_path:
+            try:
+                candidate = (DIST_ROOT / full_path).resolve()
+            except (OSError, ValueError):
+                candidate = DIST_ROOT / "__invalid__"
+            if candidate.is_relative_to(DIST_ROOT) and candidate.exists() and candidate.is_file():
+                headers = None
+                if full_path.startswith("auth-gallery/"):
+                    headers = {"Cache-Control": "public, max-age=604800, immutable"}
+                elif full_path.startswith("assets/"):
+                    headers = {"Cache-Control": "public, max-age=31536000, immutable"}
+                return FileResponse(candidate, headers=headers)
+        return FileResponse(DIST_ROOT / "index.html", headers={"Cache-Control": "no-cache"})

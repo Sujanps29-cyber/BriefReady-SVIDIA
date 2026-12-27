@@ -8,6 +8,14 @@
 
 BriefReady turns vague, informal WhatsApp, email, Slack, and code-mixed Indian client messages into **verified, quote-anchored engineering briefs** — separating confirmed facts from unclear phrasing and missing decisions without ever inventing unstated budgets, timelines, or features.
 
+### Zero-Login Judging & Optional Demo Account
+
+- **Open Guest Access (Zero Login Required):** Judges can open https://briefready-svidia.onrender.com and click **Open Brief Studio →** or **Analyze & Open Studio →** immediately — every feature works without creating an account, OTP verification, or mandatory Terms & Conditions checkboxes.
+- **Optional Judge Demo Account (Displayed on Sign-In Page):**
+  - **Email:** `demo@briefready.app`
+  - **Password:** `Demo@2026`
+  - Click **Fill Demo** on the Sign-In card for 1-click sign-in and cross-session brief history sync.
+
 ---
 
 ## The Three Committed Round 3 Improvements (All Shipped)
@@ -66,7 +74,7 @@ Raw Client Message (English / 5 Regional Code-Mixed Packs / Webhook)
 
 ---
 
-## Key API Endpoints
+## Key API Endpoints (26 REST Endpoints + SPA Fallback)
 
 | Method & Route | Description |
 |---|---|
@@ -133,7 +141,7 @@ Open **http://127.0.0.1:8000**.
 ```bash
 python -m pytest backend/tests/test_engine.py -v
 ```
-All **16 automated tests** cover zero-hallucination triage, substring gate rejection, PII scrubbing, auth/brief CRUD, all 5 regional code-mixed languages (with strict verbatim quote checks), contradiction detection & unrelated isolation, dependency radar graph, 9 domain rubrics, multi-turn follow-up resolution, scope diff & handover export, RFC-3986 MongoDB URI sanitization, `/api/ping` & empty-input guard, shareable client links & sign-off lifecycle, webhook intake, Jira/Linear/Notion exports, and SSRF protection.
+All **19 automated tests** cover zero-hallucination triage, substring gate rejection, PII scrubbing, auth/brief CRUD, public demo judge account login, all 5 regional code-mixed languages (with strict verbatim quote checks), contradiction detection & unrelated isolation, dependency radar graph, 9 domain rubrics, multi-turn follow-up resolution, scope diff & handover export, RFC-3986 MongoDB URI sanitization, `/api/ping` & empty-input guards (analyze, follow-up, compare), shareable client links & duplicate sign-off idempotency, webhook intake, Jira/Linear/Notion exports, SSRF protection, path-traversal blocking, and sanitized `/api/health` responses.
 
 ---
 

@@ -490,3 +490,91 @@ def test_round3_intake_webhooks_and_sprint_board_exports() -> None:
     assert ssrf_https_local.status_code == 400
 
 
+
+
+def test_round3_demo_judge_account_login() -> None:
+    from backend.auth import DEMO_JUDGE_EMAIL, DEMO_JUDGE_PASSWORD, ensure_demo_account
+
+    ensure_demo_account()
+    bad = client.post(
+        "/api/auth/login",
+        json={"email": DEMO_JUDGE_EMAIL, "password": "wrong-password"},
+    )
+    assert bad.status_code == 401
+
+    ok = client.post(
+        "/api/auth/login",
+        json={"email": DEMO_JUDGE_EMAIL, "password": DEMO_JUDGE_PASSWORD},
+    )
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["user"]["email"] == DEMO_JUDGE_EMAIL
+    assert body["user"]["role"] == "Hackathon Judge"
+    token = body["token"]
+
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert me.status_code == 200
+    briefs = client.get("/api/briefs", headers={"Authorization": f"Bearer {token}"})
+    assert briefs.status_code == 200
+    client.post("/api/auth/logout", headers={"Authorization": f"Bearer {token}"})
+
+
+def test_round3_path_traversal_and_sanitized_health_cache() -> None:
+    from backend.database import _classify_mongo_error
+    from pymongo.errors import OperationFailure
+
+    # Verify unknown /api/* returns 404, not SPA HTML
+    missing_api = client.get("/api/does-not-exist-xyz")
+    assert missing_api.status_code == 404
+
+    # Verify encoded & raw path traversal never leaks backend source
+    for bad_path in ("/../../backend/main.py", "/..%2f..%2fbackend%2fmain.py", "/../.env"):
+        resp = client.get(bad_path)
+        assert "def analyze_endpoint" not in resp.text
+        assert "MONGO_URI=" not in resp.text
+
+    # Verify Atlas error classifier strips shard hostnames and tracebacks
+    sanitized = _classify_mongo_error(OperationFailure("bad auth : authentication failed shard-00-02.secret.mongodb.net"))
+    assert "mongodb.net" not in sanitized
+    assert "shard" not in sanitized
+    assert "authentication failed" in sanitized.lower()
+
+
+def test_round3_whitespace_guards_and_duplicate_signoff_idempotency() -> None:
+    base = analyze_project_request("Build a 3-page cafe website with contact form.")
+    base_dump = base.model_dump()
+
+    bad_fu = client.post(
+        "/api/analyze/follow-up",
+        json={"base_analysis": base_dump, "client_reply": "     "},
+    )
+    assert bad_fu.status_code == 400
+
+    bad_cmp = client.post(
+        "/api/analyze/compare",
+        json={"base_analysis": base_dump, "revised_request": "   "},
+    )
+    assert bad_cmp.status_code == 400
+
+    created = client.post(
+        "/api/share",
+        json={"analysis": base_dump, "client_name": "Priya", "project_title": "Cafe Site"},
+    )
+    assert created.status_code == 200
+    token = created.json()["token"]
+
+    payload = {
+        "responder_name": "Priya",
+        "answer_text": "",
+        "approve_sign_off": True,
+        "sign_off_note": "Approved v1 scope.",
+    }
+    first = client.post(f"/api/share/{token}/respond", json=payload)
+    assert first.status_code == 200
+    second = client.post(f"/api/share/{token}/respond", json=payload)
+    assert second.status_code == 200
+
+    sign_entries = [
+        ev for ev in second.json()["audit_trail"] if ev.get("action") == "Signed Off Brief"
+    ]
+    assert len(sign_entries) == 1

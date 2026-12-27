@@ -14,11 +14,16 @@ export default function LandingView({
   lexiconCount,
 }) {
   const [quickInput, setQuickInput] = useState(SAMPLE_REQUESTS[0].text)
+  const [quickError, setQuickError] = useState('')
   const mongoLive = dbInfo?.mode === 'mongodb_atlas' && dbInfo?.connected
 
   function handleQuickRun(e) {
     e.preventDefault()
-    if (!quickInput.trim()) return
+    if (quickInput.trim().length < 3) {
+      setQuickError('Please paste at least 3 characters or click "Try Bakery DM Sample".')
+      return
+    }
+    setQuickError('')
     onQuickAnalyze(quickInput.trim())
   }
 
@@ -102,10 +107,16 @@ export default function LandingView({
               <textarea
                 rows={2}
                 value={quickInput}
-                onChange={e => setQuickInput(e.target.value)}
+                onChange={e => {
+                  setQuickInput(e.target.value)
+                  if (quickError) setQuickError('')
+                }}
                 placeholder='Paste any client request (e.g., "Build a modern website quickly.")'
                 aria-label="Quick project request input"
               />
+              {quickError && (
+                <div className="quick-error-inline" role="alert">{quickError}</div>
+              )}
               <div className="hero-quick-actions">
                 <button type="submit" className="btn btn-primary btn-lg">
                   Analyze &amp; Open Studio →
@@ -249,8 +260,8 @@ export default function LandingView({
       </main>
 
       <footer className="footer">
-        <span>BriefReady · Team SVIDIA (SUJAN PS, SHASHANK S, VARUN SHETTY, VIJAY DR, SUSHANTH SHETTY, SHASHANK S)</span>
-        <span>CodeWarriors India 2026 · Round 2 Build</span>
+        <span>BriefReady · Team SVIDIA (SUJAN PS, SHASHANK S, VARUN SHETTY, VIJAY DR, SUSHANTH SHETTY)</span>
+        <span>CodeWarriors India 2026 · Round 3 — Final Product</span>
       </footer>
     </div>
   )

@@ -40,7 +40,14 @@ export default class ErrorBoundary extends Component {
             <p style={{ color: '#a1a1b0', fontSize: 13 }}>{this.state.message}</p>
             <button
               type="button"
-              onClick={() => window.location.assign('/')}
+              onClick={() => {
+                try {
+                  sessionStorage.removeItem('briefready_session_ui')
+                } catch {
+                  // ignore
+                }
+                window.location.assign('/')
+              }}
               style={{
                 marginTop: 12,
                 padding: '10px 18px',

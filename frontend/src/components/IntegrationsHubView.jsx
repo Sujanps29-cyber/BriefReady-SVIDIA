@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { API_BASE, SAMPLE_REQUESTS } from '../data/samplesAndLexicon'
 
@@ -27,8 +27,11 @@ export default function IntegrationsHubView({ analysis, onLoadAnalysisToStudio, 
   const [ingesting, setIngesting] = useState(false)
   const [events, setEvents] = useState([])
   const [banner, setBanner] = useState('')
+  const [bannerKind, setBannerKind] = useState('ok')
+  const exportReqRef = useRef(0)
 
-  function flash(msg) {
+  function flash(msg, kind = 'ok') {
+    setBannerKind(kind)
     setBanner(msg)
     window.setTimeout(() => setBanner(''), 2800)
   }
@@ -50,6 +53,7 @@ export default function IntegrationsHubView({ analysis, onLoadAnalysisToStudio, 
 
   async function handleGenerateExport(nextTarget = target) {
     if (!analysis) return
+    const seq = ++exportReqRef.current
     setExportLoading(true)
     setTarget(nextTarget)
     try {
@@ -62,14 +66,20 @@ export default function IntegrationsHubView({ analysis, onLoadAnalysisToStudio, 
           workspace_key: workspaceKey.trim() || 'BR',
         }),
       })
+      if (seq !== exportReqRef.current) return
       if (res.ok) {
         setExportBundle(await res.json())
         flash(`Generated ${nextTarget.toUpperCase()} Sprint-Board Payload`)
+      } else {
+        const err = await res.json().catch(() => ({}))
+        flash(err.detail || `Could not build ${nextTarget.toUpperCase()} payload`, 'err')
       }
     } catch {
-      flash('Backend offline — start FastAPI to build API payloads')
+      if (seq === exportReqRef.current) {
+        flash('Backend offline — start FastAPI to build API payloads', 'err')
+      }
     } finally {
-      setExportLoading(false)
+      if (seq === exportReqRef.current) setExportLoading(false)
     }
   }
 
@@ -111,7 +121,11 @@ export default function IntegrationsHubView({ analysis, onLoadAnalysisToStudio, 
 
   async function handleSimulateIntake(e) {
     e.preventDefault()
-    if (!body.trim() || ingesting) return
+    if (ingesting) return
+    if (body.trim().length < 3) {
+      flash('Please enter at least 3 characters in the webhook message body.', 'err')
+      return
+    }
     setIngesting(true)
     try {
       const res = await fetch(`${API_BASE}/api/webhooks/intake`, {
@@ -125,14 +139,16 @@ export default function IntegrationsHubView({ analysis, onLoadAnalysisToStudio, 
           auto_create_share_link: true,
         }),
       })
+      const data = await res.json().catch(() => ({}))
       if (res.ok) {
-        const data = await res.json()
         await refreshEvents()
         flash(`Ingested ${channel.toUpperCase()} message · Share link created`)
         if (data.analysis) onLoadAnalysisToStudio(data.analysis, false)
+      } else {
+        flash(data.detail || 'Webhook ingestion rejected — check your message input.', 'err')
       }
     } catch {
-      flash('Webhook intake requires the live backend.')
+      flash('Webhook intake requires the live backend.', 'err')
     } finally {
       setIngesting(false)
     }
@@ -178,7 +194,14 @@ export default function IntegrationsHubView({ analysis, onLoadAnalysisToStudio, 
         </button>
       </div>
 
-      {banner && <div className="toast-pill">✓ {banner}</div>}
+      {banner && (
+        <div
+          className={bannerKind === 'err' ? 'share-error-bar' : 'toast-pill'}
+          role={bannerKind === 'err' ? 'alert' : 'status'}
+        >
+          {bannerKind === 'err' ? `⚠ ${banner}` : `✓ ${banner}`}
+        </div>
+      )}
 
       {/* SECTION 1: SPRINT-BOARD HANDOVER SYNC */}
       <section className="glass-card">

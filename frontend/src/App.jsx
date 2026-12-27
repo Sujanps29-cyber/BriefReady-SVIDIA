@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import './App.css'
 import { API_BASE, SAMPLE_REQUESTS, analyzeClientFallback, recomputeDynamicReadiness } from './data/samplesAndLexicon'
 import LandingView from './components/LandingView'
@@ -55,7 +55,35 @@ function readStoredUser() {
   }
 }
 
+const SESSION_UI_KEY = 'briefready_session_ui'
+const VALID_SCREENS = new Set(['landing', 'auth', 'workspace'])
+const VALID_PAGES = new Set(NAV_ITEMS.map(n => n.id))
+
+function readSessionUi() {
+  try {
+    const raw = sessionStorage.getItem(SESSION_UI_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return null
+    return {
+      screen: VALID_SCREENS.has(parsed.screen) ? parsed.screen : 'landing',
+      page: VALID_PAGES.has(parsed.page) ? parsed.page : 'studio',
+      rawInput: typeof parsed.rawInput === 'string' && parsed.rawInput.length > 0 ? parsed.rawInput : SAMPLE_REQUESTS[0].text,
+      scrubPii: Boolean(parsed.scrubPii),
+      domainOverride: typeof parsed.domainOverride === 'string' ? parsed.domainOverride : '',
+      analysis: parsed.analysis && Array.isArray(parsed.analysis.triaged_points) ? parsed.analysis : null,
+    }
+  } catch {
+    return null
+  }
+}
+
 export default function App() {
+  const savedSessionRef = useRef(readSessionUi())
+  const analyzeSeqRef = useRef(0)
+  const followUpSeqRef = useRef(0)
+  const compareSeqRef = useRef(0)
+
   const [shareToken, setShareToken] = useState(() => {
     try {
       return new URLSearchParams(window.location.search).get('share') || ''
@@ -63,15 +91,15 @@ export default function App() {
       return ''
     }
   })
-  const [screen, setScreen] = useState('landing') // 'landing' | 'auth' | 'workspace'
+  const [screen, setScreen] = useState(() => savedSessionRef.current?.screen || 'landing') // 'landing' | 'auth' | 'workspace'
   const [authMode, setAuthMode] = useState('login')
-  const [page, setPage] = useState('studio')
+  const [page, setPage] = useState(() => savedSessionRef.current?.page || 'studio')
   const [authToken, setAuthToken] = useState(readToken)
   const [userSession, setUserSession] = useState(readStoredUser)
 
-  const [rawInput, setRawInput] = useState(SAMPLE_REQUESTS[0].text)
-  const [scrubPii, setScrubPii] = useState(false)
-  const [domainOverride, setDomainOverride] = useState('')
+  const [rawInput, setRawInput] = useState(() => savedSessionRef.current?.rawInput || SAMPLE_REQUESTS[0].text)
+  const [scrubPii, setScrubPii] = useState(() => savedSessionRef.current?.scrubPii || false)
+  const [domainOverride, setDomainOverride] = useState(() => savedSessionRef.current?.domainOverride || '')
   const [loading, setLoading] = useState(false)
   const [followUpLoading, setFollowUpLoading] = useState(false)
   const [compareLoading, setCompareLoading] = useState(false)
@@ -79,8 +107,28 @@ export default function App() {
   const [serviceOnline, setServiceOnline] = useState(false)
   const [dbInfo, setDbInfo] = useState(null)
   const [lexiconCount, setLexiconCount] = useState(168)
-  const [analysis, setAnalysis] = useState(() => analyzeClientFallback(SAMPLE_REQUESTS[0].text, false))
+  const [analysis, setAnalysis] = useState(
+    () => savedSessionRef.current?.analysis || analyzeClientFallback(SAMPLE_REQUESTS[0].text, false),
+  )
   const [history, setHistory] = useState(readLedger)
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        SESSION_UI_KEY,
+        JSON.stringify({
+          screen,
+          page,
+          rawInput,
+          scrubPii,
+          domainOverride,
+          analysis,
+        }),
+      )
+    } catch {
+      // ignore session quota errors
+    }
+  }, [screen, page, rawInput, scrubPii, domainOverride, analysis])
 
   async function loadServerBriefs(token) {
     if (!token) return
@@ -215,7 +263,8 @@ export default function App() {
 
   async function runAnalysis(textToAnalyze, piiFlag = scrubPii, nextDomain = domainOverride) {
     const clean = (textToAnalyze || '').trim()
-    if (!clean) return
+    if (clean.length < 3) return
+    const seq = ++analyzeSeqRef.current
     setLoading(true)
     try {
       const headers = { 'Content-Type': 'application/json' }
@@ -233,6 +282,7 @@ export default function App() {
       })
       if (!res.ok) throw new Error('API unavailable')
       const data = await res.json()
+      if (seq !== analyzeSeqRef.current) return
       setServiceOnline(true)
       setAnalysis(data)
       if (authToken) {
@@ -241,16 +291,18 @@ export default function App() {
         saveLocalLedger(data)
       }
     } catch {
+      if (seq !== analyzeSeqRef.current) return
       const local = analyzeClientFallback(clean, piiFlag, nextDomain || null)
       setAnalysis(local)
       saveLocalLedger(local)
     } finally {
-      setLoading(false)
+      if (seq === analyzeSeqRef.current) setLoading(false)
     }
   }
 
   async function runFollowUpReply(clientReply, turnLabel = 'WhatsApp Reply #2') {
-    if (!analysis || !clientReply?.trim()) return
+    if (!analysis || !clientReply || clientReply.trim().length < 2) return
+    const seq = ++followUpSeqRef.current
     setFollowUpLoading(true)
     try {
       const res = await fetch(`${API_BASE}/api/analyze/follow-up`, {
@@ -266,10 +318,12 @@ export default function App() {
       })
       if (!res.ok) throw new Error('Follow-up API unavailable')
       const data = await res.json()
+      if (seq !== followUpSeqRef.current) return
       setServiceOnline(true)
       setAnalysis(data)
       saveLocalLedger(data)
     } catch {
+      if (seq !== followUpSeqRef.current) return
       const combined = `${analysis.original_request}\n\n[${turnLabel}]: ${clientReply.trim()}`
       const localMerged = analyzeClientFallback(combined, scrubPii, domainOverride || null)
       const nextTurns = [
@@ -300,12 +354,13 @@ export default function App() {
       setAnalysis(updated)
       saveLocalLedger(updated)
     } finally {
-      setFollowUpLoading(false)
+      if (seq === followUpSeqRef.current) setFollowUpLoading(false)
     }
   }
 
   async function runScopeCompare(revisedText) {
-    if (!analysis || !revisedText?.trim()) return
+    if (!analysis || !revisedText || revisedText.trim().length < 3) return
+    const seq = ++compareSeqRef.current
     setCompareLoading(true)
     try {
       const res = await fetch(`${API_BASE}/api/analyze/compare`, {
@@ -320,10 +375,12 @@ export default function App() {
       })
       if (!res.ok) throw new Error('Compare API unavailable')
       const data = await res.json()
+      if (seq !== compareSeqRef.current) return
       setServiceOnline(true)
       setAnalysis(data)
       saveLocalLedger(data)
     } catch {
+      if (seq !== compareSeqRef.current) return
       const revisedLocal = analyzeClientFallback(revisedText.trim(), scrubPii, domainOverride || null)
       const beforeTitles = new Set(analysis.triaged_points.filter(p => p.status === 'confirmed').map(p => p.title))
       const afterTitles = new Set(revisedLocal.triaged_points.filter(p => p.status === 'confirmed').map(p => p.title))
@@ -343,7 +400,7 @@ export default function App() {
       }
       setAnalysis({ ...revisedLocal, scope_diff: diffObj, versions: [...(analysis.versions || []), ...(revisedLocal.versions || [])] })
     } finally {
-      setCompareLoading(false)
+      if (seq === compareSeqRef.current) setCompareLoading(false)
     }
   }
 

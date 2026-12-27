@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlite3
 from urllib.parse import quote, unquote
 import uuid
+import time
 from typing import Any
 
 from dotenv import load_dotenv
@@ -30,12 +31,22 @@ LOCAL_SQLITE_PATH = PROJECT_ROOT / "data" / "briefready_local.db"
 
 _client: MongoClient | None = None
 _mongo_ready: bool | None = None
+_ping_cache: dict[str, Any] = {"ts": 0.0, "result": None}
+_PING_CACHE_TTL_SEC = 30.0
+_wal_initialized = False
 
 
 def _ensure_sqlite() -> sqlite3.Connection:
+    global _wal_initialized
     LOCAL_SQLITE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(LOCAL_SQLITE_PATH, timeout=5.0)
+    conn = sqlite3.connect(LOCAL_SQLITE_PATH, timeout=10.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    if not _wal_initialized:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            _wal_initialized = True
+        except sqlite3.Error:
+            pass
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS users (
@@ -184,29 +195,45 @@ def is_mongo_live() -> bool:
     return bool(_mongo_ready)
 
 
-def ping_database() -> dict[str, Any]:
+def _classify_mongo_error(exc: PyMongoError) -> str:
+    msg = str(exc).lower()
+    if "bad auth" in msg or "authentication failed" in msg or "code': 8000" in msg:
+        return "Atlas authentication failed; running on local SQLite fallback."
+    return "Atlas unreachable; running on local SQLite fallback."
+
+
+def ping_database(force: bool = False) -> dict[str, Any]:
+    now = time.monotonic()
+    cached = _ping_cache.get("result")
+    if not force and cached is not None and (now - float(_ping_cache.get("ts", 0.0))) < _PING_CACHE_TTL_SEC:
+        return dict(cached)
+
     db = get_db()
     if db is not None:
         try:
             db.command("ping")
-            return {
+            res = {
                 "connected": True,
                 "mode": "mongodb_atlas",
                 "database": MONGO_DB_NAME,
             }
         except PyMongoError as exc:
-            return {
+            res = {
                 "connected": False,
                 "mode": "sqlite_fallback",
                 "database": MONGO_DB_NAME,
-                "note": f"Atlas unreachable ({exc}); running on local SQLite fallback.",
+                "note": _classify_mongo_error(exc),
             }
-    return {
-        "connected": False,
-        "mode": "sqlite_fallback",
-        "database": "briefready_local.db",
-        "note": "Set MONGO_URI in .env to connect MongoDB Atlas.",
-    }
+    else:
+        res = {
+            "connected": False,
+            "mode": "sqlite_fallback",
+            "database": "briefready_local.db",
+            "note": "Set MONGO_URI in .env to connect MongoDB Atlas.",
+        }
+    _ping_cache["ts"] = now
+    _ping_cache["result"] = res
+    return dict(res)
 
 
 def log_audit_event(

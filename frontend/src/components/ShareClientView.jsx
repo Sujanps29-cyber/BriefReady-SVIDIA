@@ -19,6 +19,7 @@ export default function ShareClientView({ token, onExitToStudio }) {
     let active = true
     setLoading(true)
     setError('')
+    setToast('')
     fetch(`${API_BASE}/api/share/${encodeURIComponent(token)}`)
       .then(async res => {
         if (!res.ok) {
@@ -46,6 +47,12 @@ export default function ShareClientView({ token, onExitToStudio }) {
   async function handleSubmit(e) {
     e.preventDefault()
     if (!responderName.trim() || submitting) return
+    const hasQuestionAnswer = Object.values(questionAnswers).some(v => String(v || '').trim().length > 0)
+    const hasConflictNote = Object.values(conflictNotes).some(v => String(v || '').trim().length > 0)
+    if (!generalReply.trim() && !hasQuestionAnswer && !hasConflictNote && !approveSignOff) {
+      setError('Please answer at least one question, add a reply, resolve a conflict, or check the sign-off box before submitting.')
+      return
+    }
     setSubmitting(true)
     setError('')
     try {

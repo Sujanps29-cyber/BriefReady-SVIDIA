@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { API_BASE } from '../data/samplesAndLexicon'
 
@@ -58,6 +58,10 @@ export default function HandoverView({ analysis, onBack }) {
   const [banner, setBanner] = useState('')
   const [serverMarkdown, setServerMarkdown] = useState('')
   const [exporting, setExporting] = useState(false)
+
+  useEffect(() => {
+    setServerMarkdown('')
+  }, [analysis?.analysis_id])
 
   const markdownPreview = useMemo(() => {
     if (!analysis) return ''

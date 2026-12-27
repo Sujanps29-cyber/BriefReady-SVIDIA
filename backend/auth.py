@@ -15,6 +15,51 @@ from backend.database import _ensure_sqlite, get_db, is_mongo_live, log_audit_ev
 
 SESSION_TTL_DAYS = 7
 PBKDF2_ROUNDS = 210_000
+DEMO_JUDGE_EMAIL = "demo@briefready.app"
+DEMO_JUDGE_PASSWORD = "Demo@2026"
+DEMO_JUDGE_NAME = "Judge Demo"
+DEMO_JUDGE_ROLE = "Hackathon Judge"
+
+
+def ensure_demo_account() -> None:
+    """Idempotently seeds the public Judge Demo account for evaluation guidelines."""
+    pwd_hash = _hash_password(DEMO_JUDGE_PASSWORD)
+    now = datetime.now(timezone.utc)
+    demo_id = "usr-judge-demo"
+
+    if is_mongo_live():
+        db = get_db()
+        if db is not None:
+            try:
+                existing = db.users.find_one({"email": DEMO_JUDGE_EMAIL}, {"_id": 1})
+                if not existing:
+                    db.users.insert_one(
+                        {
+                            "id": demo_id,
+                            "full_name": DEMO_JUDGE_NAME,
+                            "email": DEMO_JUDGE_EMAIL,
+                            "role": DEMO_JUDGE_ROLE,
+                            "password_hash": pwd_hash,
+                            "created_at": now,
+                        }
+                    )
+            except PyMongoError:
+                pass
+
+    conn = _ensure_sqlite()
+    try:
+        existing_row = conn.execute(
+            "SELECT id FROM users WHERE email = ?",
+            (DEMO_JUDGE_EMAIL,),
+        ).fetchone()
+        if not existing_row:
+            conn.execute(
+                "INSERT INTO users (id, full_name, email, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (demo_id, DEMO_JUDGE_NAME, DEMO_JUDGE_EMAIL, DEMO_JUDGE_ROLE, pwd_hash, now.isoformat()),
+            )
+            conn.commit()
+    finally:
+        conn.close()
 
 
 def _hash_password(password: str, salt: str | None = None) -> str:
